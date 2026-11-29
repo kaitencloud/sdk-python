@@ -261,8 +261,7 @@ overwriting a key someone else changed in the meantime. Each key sent replaces t
 whole, lists and objects included; a `None` value removes the key; an empty mapping changes
 nothing. The merged metadata is validated as on `update()`, so a declared metadata field can
 refuse it with an `UnprocessableEntityError` whose code is `MetadataValidation.Failed`. It needs
-a Kaiten release that accepts `metadata` on `PATCH /instances/{instanceSlug}`; an older one
-answers 422.
+Kaiten 26.11.4 or later; an older one answers 422.
 
 > **Note** — `update()` methods are full replacements, as the API's `PUT` is: send every field
 > you want to keep. Datetimes must be timezone-aware: the SDK refuses to guess the zone of a

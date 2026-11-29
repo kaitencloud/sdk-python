@@ -12,16 +12,17 @@ public API, a minor version adds to it, and a patch version fixes it.
 - `instances.patch_metadata()`, on `PATCH /instances/{instanceSlug}`: changes individual
   metadata keys of an instance without reading it first. Each key sent is set, a key sent as
   `None` is removed, and keys not sent are kept; `update()` still replaces the whole metadata
-  object. It needs a Kaiten release that accepts `metadata` on that operation; an older one
-  answers 422.
+  object. It needs Kaiten 26.11.4 or later; an older one answers 422.
 - `service_accounts.delete()`, on `DELETE /service-accounts/{serviceAccountSlug}`: deletes a
   service account and revokes every token it still holds, at once. The rows it wrote keep it as
   their author, and its slug can be given to a new account; an account already deleted raises
-  `NotFoundError` with the code `ServiceAccount.NotFound`. It needs a Kaiten release that has
-  the operation; an older one refuses the call.
-- From the synced contract: the scopes `read:beta_features` and `write:beta_features` in
-  `Scope`, and `Release.release_note`, the release's notes in markdown, returned when a single
-  release is read.
+  `NotFoundError` with the code `ServiceAccount.NotFound`. It needs Kaiten 26.11.4 or later.
+
+### Changed
+
+- Contract synced from Kaiten 26.11.4. The generated models gain `Release.release_note`,
+  `TargetingContextNode.known_values` (with the new `TargetingKnownValue`), and the
+  `read:beta_features` and `write:beta_features` scopes.
 
 ## [1.2.0] - 2026-11-16
 

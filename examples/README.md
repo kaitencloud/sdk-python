@@ -97,8 +97,8 @@ bare run nor `--from` runs it — so you have to ask for it.
 
 One thing cannot be deleted, and the playbook says so rather than pretend otherwise: a metadata
 field is archived, which frees its key. A service account is deleted with the tokens it still
-holds; a Kaiten release without that operation refuses the delete, and the account stays
-behind with no live token.
+holds. That needs Kaiten 26.11.4 or later; an older one refuses the delete, and the account
+stays behind with no live token.
 
 Running the playbook twice gives two runs with two prefixes, which do not collide. Delete the
 state file to start fresh.

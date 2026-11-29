@@ -49,8 +49,7 @@ class AsyncServiceAccounts(AsyncResource):
         Every token the account still holds is revoked with it; the revocation is immediate.
         The rows the account wrote keep it as their author, and its slug can be given to a new
         account. An account already deleted is not found: ``NotFoundError``, with the code
-        ``ServiceAccount.NotFound``. It needs a Kaiten release that has
-        ``DELETE /service-accounts/{serviceAccountSlug}``; an older one refuses the call.
+        ``ServiceAccount.NotFound``. Needs Kaiten 26.11.4 or later.
         """
         await self._api.send_empty("DELETE", api_path("service-accounts", service_account_slug))
 

@@ -211,9 +211,8 @@ class Instances(Resource):
 
         The merged result is validated as ``update()`` validates it: a declared metadata field
         that refuses it raises ``UnprocessableEntityError`` with the code
-        ``MetadataValidation.Failed``, and nothing of the patch is written. It needs a Kaiten
-        release that accepts ``metadata`` on ``PATCH /instances/{instanceSlug}``; an older one
-        refuses the key with a 422 of its own.
+        ``MetadataValidation.Failed``, and nothing of the patch is written. It needs Kaiten
+        26.11.4 or later; an older one refuses the key with a 422 of its own.
 
         Args:
             instance_slug: The instance whose metadata to change.

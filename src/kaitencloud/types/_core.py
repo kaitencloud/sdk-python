@@ -374,6 +374,7 @@ __all__ = [
     "TargetingContext",
     "TargetingContextNode",
     "TargetingFactType",
+    "TargetingKnownValue",
     "TargetingRuleIssue",
     "TargetingRuleRehearsal",
     "TargetingRuleVerdict",
@@ -6450,6 +6451,9 @@ class TargetingContextNode(KaitenModel):
     known_keys: list[str] | None = Field(default=None, alias="knownKeys")
     """Keys this map currently has, for completion. Not a closed set"""
 
+    known_values: list[TargetingKnownValue] | None = Field(default=None, alias="knownValues")
+    """Values this string is usually compared with, for completion. Not a closed set"""
+
     name: str
     """Name as it is written in a rule"""
 
@@ -6461,6 +6465,17 @@ class TargetingContextNode(KaitenModel):
 
     values: TargetingContextNode | None = None
     """Shape shared by every entry, for a map"""
+
+
+class TargetingKnownValue(KaitenModel):
+    description: str | None = None
+    """What the value is, when the label is not enough"""
+
+    label: str | None = None
+    """Human-readable name of the value, e.g. a plan's display name"""
+
+    value: str
+    """The literal as it is written in a rule, e.g. a plan's slug"""
 
 
 class TargetingRuleIssue(KaitenModel):
@@ -7733,6 +7748,7 @@ for _model in (
     SystemTokenIssuance,
     TargetingContext,
     TargetingContextNode,
+    TargetingKnownValue,
     TargetingRuleIssue,
     TargetingRuleRehearsal,
     TargetingRuleVerdict,
