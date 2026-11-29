@@ -1,9 +1,9 @@
 # Where the two snapshots in this directory were copied from. Rewritten by
 # `task sync:openapi`; never edit the snapshots themselves by hand.
 repository: kaitencloud/kaiten
-ref: 12d681839ee43d8b228ce2cf592b4b59fb42c021
-commit: 12d681839ee43d8b228ce2cf592b4b59fb42c021
-synced_at: "2026-11-23"
+ref: 26.11.4
+commit: 8c7376f9e198b1817fd3ef51c82657e3f2cd2beb
+synced_at: "2026-11-29"
 files:
   openapi.yaml: app/openapi.yaml
   platform-openapi.yaml: app/platform-openapi.yaml

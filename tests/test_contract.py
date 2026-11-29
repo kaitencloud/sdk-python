@@ -674,6 +674,10 @@ CASES = [
         required=frozenset({"scopes"}),
     ),
     Case(
+        "delete-service-account",
+        lambda c: c.service_accounts.delete("billing-sync"),
+    ),
+    Case(
         "delete-service-account-token",
         lambda c: c.service_accounts.delete_token("billing-sync", "ci"),
     ),
