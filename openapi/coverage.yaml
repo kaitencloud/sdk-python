@@ -226,7 +226,10 @@ core:
     getInstance: instances.get
     createInstance: instances.create
     updateInstance: instances.update
-    patchInstance: [instances.update_status, instances.update_lifecycle_stage]
+    patchInstance:
+      - instances.update_status
+      - instances.update_lifecycle_stage
+      - instances.patch_metadata
     deleteInstance: instances.delete
     getAuditTrails: instances.list_audit_trails
     getEntitlementsUsageMetrics: instances.list_usage
@@ -295,6 +298,7 @@ core:
     get-service-account: service_accounts.get
     create-service-account: service_accounts.create
     update-service-account: service_accounts.update
+    delete-service-account: service_accounts.delete
     get-service-account-tokens: service_accounts.list_tokens
     create-service-account-token: service_accounts.create_token
     delete-service-account-token: service_accounts.delete_token

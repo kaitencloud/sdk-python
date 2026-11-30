@@ -43,6 +43,13 @@ class AsyncServiceAccounts(AsyncResource):
             "PUT", api_path("service-accounts", service_account_slug), body={"name": name}
         )
 
+    async def delete(self, service_account_slug: str) -> None:
+        """Delete a service account and revoke every token it still holds, at once.
+
+        Needs Kaiten 26.11.4 or later.
+        """
+        await self._api.send_empty("DELETE", api_path("service-accounts", service_account_slug))
+
     async def list_tokens(self, service_account_slug: str) -> builtins.list[Token]:
         """Return the service account's tokens, walking all pages. Never their secrets."""
         return await self._api.list_all(

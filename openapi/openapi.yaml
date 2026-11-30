@@ -12019,6 +12019,10 @@ components:
             - AT_RISK
           minLength: 1
           type: string
+        metadata:
+          additionalProperties: {}
+          description: "Metadata keys to change, merged into the stored metadata at the first level: each key present is set, its value replacing the stored one whole (lists and objects included); a key whose value is null is removed; keys absent from the object are kept. The merged result is validated against the organization's declared instance metadata fields, as on PUT. When omitted, metadata is unchanged."
+          type: object
         status:
           description: Operational status of the instance
           enum:
@@ -15180,6 +15184,12 @@ components:
             - 123e4567-e89b-12d3-a456-426614174000
           readOnly: true
           type: string
+        releaseNote:
+          description: Release notes for the release, in markdown. Set on create only. Returned when a single release is read; omitted from list responses.
+          examples:
+            - Faster start-up. See the [changelog](https://example.com/changelog).
+          maxLength: 62000
+          type: string
         slug:
           description: Optional URL-friendly identifier, unique per organization. Auto-generated if not provided.
           examples:
@@ -15252,6 +15262,12 @@ components:
           examples:
             - 123e4567-e89b-12d3-a456-426614174000
           readOnly: true
+          type: string
+        releaseNote:
+          description: Release notes for the release, in markdown. Set on create only. Returned when a single release is read; omitted from list responses.
+          examples:
+            - Faster start-up. See the [changelog](https://example.com/changelog).
+          maxLength: 62000
           type: string
         slug:
           description: Optional URL-friendly identifier, unique per organization. Auto-generated if not provided.
@@ -17035,6 +17051,11 @@ components:
           items:
             type: string
           type: array
+        knownValues:
+          description: Values this string is usually compared with, for completion. Not a closed set
+          items:
+            $ref: "#/components/schemas/TargetingKnownValue"
+          type: array
         name:
           description: Name as it is written in a rule
           type: string
@@ -17057,6 +17078,21 @@ components:
       required:
         - name
         - type
+      type: object
+    TargetingKnownValue:
+      additionalProperties: false
+      properties:
+        description:
+          description: What the value is, when the label is not enough
+          type: string
+        label:
+          description: Human-readable name of the value, e.g. a plan's display name
+          type: string
+        value:
+          description: The literal as it is written in a rule, e.g. a plan's slug
+          type: string
+      required:
+        - value
       type: object
     TargetingRuleDraft:
       additionalProperties: false
@@ -18737,6 +18773,7 @@ components:
       type: http
       x-kaiten-scopes:
         - read:addons
+        - read:beta_features
         - read:billing
         - read:components
         - read:customer_sessions
@@ -18759,6 +18796,7 @@ components:
         - read:vouchers
         - read:webhooks
         - write:addons
+        - write:beta_features
         - write:billing
         - write:components
         - write:customer_sessions
@@ -21930,7 +21968,7 @@ paths:
       tags:
         - connectors
     put:
-      description: "Activates a registered connector for the authenticated organization. Idempotent: activating an already-active connector succeeds without changing when it was first activated. Refused when the organization's license does not include the connector."
+      description: "Activates a registered connector for the authenticated organization. Idempotent: activating an already-active connector succeeds without changing when it was first activated. Refused when the organization's license does not include the connector (403), or when it already has as many active connectors as its license allows (409 ActivateConnector.EntitlementLimitReached)."
       operationId: activate-connector
       parameters:
         - description: Stable connector name
@@ -21973,6 +22011,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
         "422":
           content:
             application/problem+json:
@@ -22119,7 +22163,7 @@ paths:
       tags:
         - connectors
     put:
-      description: Create or update connector settings for the authenticated organization. Write-only fields (flagged `writeOnly` in the connector settings schema) may be omitted or sent as `***` to keep the stored value; they are returned redacted.
+      description: "Create or update connector settings for the authenticated organization. Write-only fields (flagged `writeOnly` in the connector settings schema) may be omitted or sent as `***` to keep the stored value; they are returned redacted. Saving settings activates the connector, so it is refused as an activation is: 409 ActivateConnector.EntitlementLimitReached when the organization already has as many active connectors as its license allows."
       operationId: update-connector-settings
       parameters:
         - description: Stable connector name
@@ -22169,6 +22213,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
         "422":
           content:
             application/problem+json:
@@ -22181,6 +22231,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, when a dependency (a payment provider) could not be reached
+              schema:
+                minimum: 0
+                type: integer
       security:
         - bearerAuth:
             - write:organizations
@@ -24825,7 +24887,7 @@ paths:
         - featureflags
   /feature-flags/targeting/context:
     get:
-      description: "Returns the identifiers a targeting rule may read, with their types and descriptions, including the organization's own entitlement slugs. Intended for an editor: it is what autocomplete and hover documentation are built from. The set is not closed — a rule may also target on attributes the caller supplies in its own evaluation context."
+      description: "Returns the identifiers a targeting rule may read, with their types and descriptions, including the organization's own entitlement slugs, and the values a string fact is usually compared with: its plans, license versions and deployment zones, and the fixed sets of license types and instance statuses. Intended for an editor: it is what autocomplete and hover documentation are built from. The set is not closed — a rule may also target on attributes the caller supplies in its own evaluation context."
       operationId: get-targeting-context
       responses:
         "200":
@@ -24860,7 +24922,7 @@ paths:
         - featureflags
   /feature-flags/targeting/lint:
     post:
-      description: "Runs the same check create and update run before accepting a targeting rule, and reports what it found without writing anything. A rule that references a fact or an entitlement that does not exist does not fail loudly at evaluation — it simply never matches — so this is what lets an editor say so while the rule is being written. A rejected rule is a 200 carrying `valid: false`, not a client error."
+      description: "Runs the same check create and update run before accepting a targeting rule, and reports what it found without writing anything. A rule that references a fact or an entitlement that does not exist, or compares a plan, license version, deployment zone, license type or instance status with a value that does not exist, does not fail loudly at evaluation — it simply never matches — so this is what lets an editor say so while the rule is being written. A rejected rule is a 200 carrying `valid: false`, not a client error."
       operationId: lint-targeting-rule
       requestBody:
         content:
@@ -25399,7 +25461,7 @@ paths:
       tags:
         - instances
     patch:
-      description: Partially update an instance. Currently supports the operational status and the commercial lifecycle stage.
+      description: "Partially update an instance: its operational status, its commercial lifecycle stage, and individual metadata keys. Unlike PUT, a metadata change needs no read of the instance first, and does not overwrite keys it does not name."
       operationId: patchInstance
       parameters:
         - description: Instance slug
@@ -35143,7 +35205,7 @@ paths:
       tags:
         - service-accounts
     post:
-      description: Create a new service account (machine user) with the provided name. Service accounts can be used to generate API tokens for programmatic access.
+      description: Create a new service account (machine user) with the provided name. Service accounts can be used to generate API tokens for programmatic access. Refused when the organization already holds as many service accounts as its license allows (409 CreateServiceAccount.EntitlementLimitReached).
       operationId: create-service-account
       requestBody:
         content:
@@ -35221,6 +35283,65 @@ paths:
       tags:
         - service-accounts
   /service-accounts/{serviceAccountSlug}:
+    delete:
+      description: "Delete a service account of the organization and revoke every token it still holds: they stop authenticating at once. The rows the account wrote keep it as their author, and its slug can be given to a new account. On Kaiten Cloud, the account no longer counts against the service-accounts allowance of the organization's License. The organization context is derived from the authenticated user's JWT token."
+      operationId: delete-service-account
+      parameters:
+        - description: Service account slug
+          in: path
+          name: serviceAccountSlug
+          required: true
+          schema:
+            description: Service account slug
+            examples:
+              - service-account-slug
+            format: text
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - bearerAuth:
+            - write:tokens
+      summary: Delete a service account
+      tags:
+        - service-accounts
     get:
       description: Retrieve details of a specific service account (machine user) by its slug.
       operationId: get-service-account
