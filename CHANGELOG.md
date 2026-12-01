@@ -7,6 +7,13 @@ public API, a minor version adds to it, and a patch version fixes it.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-01
+
+Generated and tested against the contract of Kaiten
+[`kaitencloud/kaiten@8c7376f9`](https://github.com/kaitencloud/kaiten/commit/8c7376f9e198b1817fd3ef51c82657e3f2cd2beb),
+which is 26.11.4. The two methods this release adds need Kaiten 26.11.4 or later. Nothing 1.2.0
+published was removed or renamed, and the fields the contract adds are optional.
+
 ### Added
 
 - `instances.patch_metadata()`, on `PATCH /instances/{instanceSlug}`: changes individual
@@ -210,7 +217,8 @@ The first release of the Kaiten Python SDK, generated and tested against the con
 - Flag evaluation. Kaiten implements OFREP, so flags are evaluated with an OpenFeature SDK and
   its generic OFREP provider (`openfeature-provider-ofrep`); the README shows how.
 
-[Unreleased]: https://github.com/kaitencloud/sdk-python/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/kaitencloud/sdk-python/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.2.0
 [1.1.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.0.0
