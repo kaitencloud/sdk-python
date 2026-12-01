@@ -44,9 +44,12 @@ class AsyncServiceAccounts(AsyncResource):
         )
 
     async def delete(self, service_account_slug: str) -> None:
-        """Delete a service account and revoke every token it still holds, at once.
+        """Delete the service account identified by ``service_account_slug``, revoking its tokens.
 
-        Needs Kaiten 26.11.4 or later.
+        Every token the account still holds is revoked with it; the revocation is immediate.
+        The rows the account wrote keep it as their author, and its slug can be given to a new
+        account. An account already deleted is not found: ``NotFoundError``, with the code
+        ``ServiceAccount.NotFound``. Needs Kaiten 26.11.4 or later.
         """
         await self._api.send_empty("DELETE", api_path("service-accounts", service_account_slug))
 

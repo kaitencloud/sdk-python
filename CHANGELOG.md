@@ -14,7 +14,9 @@ public API, a minor version adds to it, and a patch version fixes it.
   `None` is removed, and keys not sent are kept; `update()` still replaces the whole metadata
   object. It needs Kaiten 26.11.4 or later; an older one answers 422.
 - `service_accounts.delete()`, on `DELETE /service-accounts/{serviceAccountSlug}`: deletes a
-  service account and revokes every token it still holds. It needs Kaiten 26.11.4 or later.
+  service account and revokes every token it still holds, at once. The rows it wrote keep it as
+  their author, and its slug can be given to a new account; an account already deleted raises
+  `NotFoundError` with the code `ServiceAccount.NotFound`. It needs Kaiten 26.11.4 or later.
 
 ### Changed
 
