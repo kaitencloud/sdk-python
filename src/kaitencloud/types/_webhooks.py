@@ -45,6 +45,7 @@ from ._core import (
     InstanceAIModelUsageUnauthorized,
     InstanceDelivered,
     InstanceEntitlementCapExceeded,
+    InstanceEntitlementResourceDeletedDelivered,
     InstanceEntitlementUsagePeriodRolledOver,
     InstanceEntitlementUsageReportAccepted,
     InstanceEntitlementUsageWarningThresholdReached,
@@ -153,6 +154,7 @@ __all__ = [
     "InstanceEntitlementExceptionExpiredEvent",
     "InstanceEntitlementExceptionRevokedEvent",
     "InstanceEntitlementMaximumExceededEvent",
+    "InstanceEntitlementResourceDeletedEvent",
     "InstanceEntitlementUsagePeriodRolledOverEvent",
     "InstanceEntitlementUsageReachedEvent",
     "InstanceEntitlementUsageReportAcceptedEvent",
@@ -1259,6 +1261,25 @@ class InstanceEntitlementMaximumExceededEvent(KaitenModel):
     """The event type: what tells one event from another."""
 
     data: InstanceEntitlementCapExceeded
+    """What the event is about."""
+
+    headers: EventHeaders | None = None
+    """The trace context of the request that produced the event."""
+
+
+class InstanceEntitlementResourceDeletedEvent(KaitenModel):
+    """Triggered when the counter of one resource of an entitlement that counts per resource is
+    deleted. It is not published when the resource held no counter. Delivered as
+    ``com.kaiten.instance.entitlement.v1.resource_deleted``.
+    """
+
+    name: Literal["INSTANCE_ENTITLEMENT_RESOURCE_DELETED"]
+    """The event name."""
+
+    type: Literal["com.kaiten.instance.entitlement.v1.resource_deleted"]
+    """The event type: what tells one event from another."""
+
+    data: InstanceEntitlementResourceDeletedDelivered
     """What the event is about."""
 
     headers: EventHeaders | None = None
@@ -2522,6 +2543,7 @@ WebhookEvent = Annotated[
     | InstanceBillingTrialWillEndEvent
     | InstanceEntitlementCapExceededEvent
     | InstanceEntitlementMaximumExceededEvent
+    | InstanceEntitlementResourceDeletedEvent
     | InstanceEntitlementUsagePeriodRolledOverEvent
     | InstanceEntitlementUsageReachedEvent
     | InstanceEntitlementUsageReportAcceptedEvent
@@ -2652,6 +2674,7 @@ WEBHOOK_EVENTS: dict[str, type[KaitenModel]] = {
     "com.kaiten.instance.billing.v1.trial_will_end": InstanceBillingTrialWillEndEvent,
     "com.kaiten.instance.entitlement.v1.cap_exceeded": InstanceEntitlementCapExceededEvent,
     "com.kaiten.instance.entitlement.v1.maximum_exceeded": InstanceEntitlementMaximumExceededEvent,
+    "com.kaiten.instance.entitlement.v1.resource_deleted": InstanceEntitlementResourceDeletedEvent,
     "com.kaiten.instance.entitlement.v1.usage_period_rolled_over": InstanceEntitlementUsagePeriodRolledOverEvent,
     "com.kaiten.instance.entitlement.v1.usage_reached": InstanceEntitlementUsageReachedEvent,
     "com.kaiten.instance.entitlement.v1.usage_report_accepted": InstanceEntitlementUsageReportAcceptedEvent,

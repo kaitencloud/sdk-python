@@ -30,6 +30,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -276,9 +277,27 @@ CASES = [
             sale_unit_singular="pack",
             sale_unit_plural="packs",
             sale_unit_factor=10.0,
+            limit_scope="RESOURCE",
         ),
         minimal=lambda c: c.entitlements.create(name="Seats"),
         required=frozenset({"description"}),
+    ),
+    Case(
+        "create-entitlement",
+        lambda c: c.entitlements.create(
+            name="Research credits",
+            type="NUMBER",
+            description="Every search provider, weighted",
+            slug="research-credits",
+            usage_source="COMBINED_USAGE",
+            sources=[
+                {"entitlementSlug": "firecrawl-credits", "weight": "0.4"},
+                {"entitlementSlug": "exa-credits", "weight": Decimal("1.25")},
+                {"entitlementSlug": "serp-calls"},
+            ],
+            limit_scope="INSTANCE",
+        ),
+        name="create-entitlement-combined",
     ),
     Case(
         "update-entitlement",
@@ -300,10 +319,24 @@ CASES = [
             sale_unit_singular="pack",
             sale_unit_plural="packs",
             sale_unit_factor=10.0,
+            limit_scope="RESOURCE",
         ),
         minimal=lambda c: c.entitlements.update("seats", name="Seats"),
         forbidden=frozenset({"slug"}),
         required=frozenset({"description"}),
+    ),
+    Case(
+        "update-entitlement",
+        lambda c: c.entitlements.update(
+            "research-credits",
+            name="Research credits",
+            type="NUMBER",
+            description="Every search provider, weighted",
+            usage_source="COMBINED_USAGE",
+            sources=[{"entitlementSlug": "firecrawl-credits", "weight": 2}],
+        ),
+        forbidden=frozenset({"slug"}),
+        name="update-entitlement-combined",
     ),
     Case("delete-entitlement", lambda c: c.entitlements.delete("seats")),
     # feature flags
@@ -455,6 +488,53 @@ CASES = [
         ),
         minimal=lambda c: c.instances.report_usage("acme-production", "seats", 1),
     ),
+    # instances: entitlements that count per resource
+    Case(
+        "reportEntitlementResourceUsageMetric",
+        lambda c: c.instances.report_usage(
+            "acme-production",
+            "sources-per-competitor",
+            1,
+            metadata={"source": "crawler"},
+            resource_key="competitor:stigg",
+        ),
+        minimal=lambda c: c.instances.report_usage(
+            "acme-production", "sources-per-competitor", 1, resource_key="stigg"
+        ),
+    ),
+    Case(
+        "reportEntitlementResourceUsageMetric",
+        lambda c: c.instances.report_usage_detailed(
+            "acme-production",
+            "sources-per-competitor",
+            3,
+            behavior="set",
+            transaction_id="source-created:9f2c",
+            resource_key="stigg",
+        ),
+        name="reportEntitlementResourceUsageMetric-detailed",
+    ),
+    Case(
+        "getEntitlementResourceUsageMetrics",
+        lambda c: c.instances.get_resource_usage(
+            "acme-production", "sources-per-competitor", "stigg"
+        ),
+    ),
+    Case(
+        "listEntitlementResources",
+        lambda c: c.instances.list_entitlement_resources(
+            "acme-production", "sources-per-competitor", limit=5
+        ),
+        minimal=lambda c: c.instances.list_entitlement_resources(
+            "acme-production", "sources-per-competitor"
+        ),
+    ),
+    Case(
+        "deleteEntitlementResource",
+        lambda c: c.instances.delete_entitlement_resource(
+            "acme-production", "sources-per-competitor", "stigg"
+        ),
+    ),
     Case(
         "get-instance-integration",
         lambda c: c.instances.get_integration("acme-production", "attio"),
@@ -572,6 +652,10 @@ CASES = [
         forbidden=frozenset({"slug", "version", "familySlug", "familyId", "lifecycleState"}),
     ),
     Case("delete-license", lambda c: c.licenses.delete("growth-v2")),
+    Case(
+        "get-license-entitlement-notes",
+        lambda c: c.licenses.get_entitlement_notes("growth-v2"),
+    ),
     Case("publish-license", lambda c: c.licenses.publish("growth-v2")),
     Case("archive-license", lambda c: c.licenses.archive("growth-v2")),
     Case("unarchive-license", lambda c: c.licenses.unarchive("growth-v2")),
@@ -699,13 +783,19 @@ CASES = [
         "listUsageReports",
         # A ceiling: the fake API answers every page with the same nextAfterSeq.
         lambda c: c.instances.list_usage_reports(
-            "acme-production", "seats", from_=NOW, to=LATER, transaction_id="call-1", limit=1
+            "acme-production",
+            "seats",
+            from_=NOW,
+            to=LATER,
+            transaction_id="call-1",
+            limit=1,
+            resource_key="stigg",
         ),
     ),
     Case(
         "exportUsageReports",
         lambda c: c.instances.export_usage_reports(
-            "acme-production", "seats", from_=NOW, to=LATER, format="json"
+            "acme-production", "seats", from_=NOW, to=LATER, format="json", resource_key="stigg"
         ),
         minimal=lambda c: c.instances.export_usage_reports("acme-production", "seats"),
     ),

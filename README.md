@@ -229,7 +229,20 @@ published version — so store the family slug, which survives renames and new v
 than a version's. `license_families.get("growth", version=1)` pins a version whatever its state,
 and `include_versions=True` adds the whole history. `licenses.archive()` withdraws a version
 from sale: the instances already on it keep it, and no new one can take it until
-`licenses.unarchive()`.
+`licenses.unarchive()`. A draft with an entitlement still marked to decide in the console's
+License matrix is not published: `licenses.publish()` raises `CellsToDecideError`, whose
+`entitlement_slugs` names them. `licenses.get_entitlement_notes()` reads the matrix's notes on a
+version beforehand, so a script can see which cells are still to decide and grant each one,
+which clears its mark (notes and marks are written in the console; Kaiten 26.12.0 or later):
+
+```python
+to_decide = [
+    n.entitlement_slug for n in client.licenses.get_entitlement_notes("growth-v2") if n.to_decide
+]
+for slug in to_decide:
+    client.licenses.associate_entitlement("growth-v2", slug, 100)
+client.licenses.publish("growth-v2")
+```
 
 ### Customers and instances
 
@@ -319,6 +332,68 @@ usage.maximum_allowed_usage(included, grant.limit_cap_exceeded_overage_percent) 
 usage.remaining(included, used, grant.limit_cap_exceeded_overage_percent)  # left before refusal
 usage.percentage_used(included, used)  # passes 100 once the allowance is in use
 ```
+
+#### Usage per resource
+
+An entitlement created with `limit_scope="RESOURCE"` keeps one counter per resource of an
+instance — a workspace, a project, a repository — each measured against the same limit. Name
+the resource with `resource_key`, your own identifier for it: 1 to 128 of letters, digits, `.`,
+`_`, `:` and `-`, matched case-sensitively, and holding no personal data. A resource needs no
+declaring: its first accepted report creates its counter.
+
+```python
+client.entitlements.create(
+    name="Sources per workspace", slug="sources", type="NUMBER", limit_scope="RESOURCE"
+)
+client.licenses.associate_entitlement("growth", "sources", 20)
+
+client.instances.report_usage("acme-production", "sources", 1, resource_key="workspace:42")
+client.instances.get_resource_usage("acme-production", "sources", "workspace:42")  # one counter
+
+meter = client.instances.get_usage("acme-production", "sources")  # the highest counter
+print(meter.resources.count, meter.resources.at_limit)  # how many, and how many are full
+for resource in client.instances.list_entitlement_resources("acme-production", "sources"):
+    print(resource.resource_key, resource.value.value)
+
+# The workspace is gone: its counter no longer counts. Deleting twice is safe.
+client.instances.delete_entitlement_resource("acme-production", "sources", "workspace:42")
+```
+
+`report_usage_detailed()`, `list_usage_reports()` and `export_usage_reports()` take a
+`resource_key` too. A malformed key, `.` and `..` included, is refused with a `ValueError` before
+anything is sent. An instance holds at most 10,000 resources per entitlement unless the
+deployment sets another ceiling; past it, a report raises `ResourceLimitReachedError`. These
+need Kaiten 26.12.0 or later.
+
+#### Combined entitlements
+
+A combined entitlement shows, for display, the weighted sum of the usage of other entitlements,
+its sources: one "research credits" meter over several providers' own credits, for example. Each
+source keeps its own limit and its own reports; nothing is enforced on the sum.
+
+```python
+client.entitlements.create(
+    name="Research credits",
+    slug="research-credits",
+    type="NUMBER",
+    usage_source="COMBINED_USAGE",
+    sources=[
+        {"entitlementSlug": "firecrawl-credits", "weight": "0.4"},
+        {"entitlementSlug": "exa-credits"},  # a weight of 1
+    ],
+)
+
+meter = client.instances.get_usage("acme-production", "research-credits")
+for source in meter.sources:
+    print(source.entitlement_slug, source.weight, source.usage, source.limit)
+```
+
+A weight is an exact decimal, given as a string, an `int` or a `Decimal`, never a `float`. The
+sources share one reset window, which the combined entitlement takes. A combined entitlement
+takes no usage report and has no usage history of its own, and it is never granted, priced,
+boosted or given an exception: each of those raises `EntitlementIsCombinedError`. An update
+replaces its sources as a whole: pass back the `sources` the entitlement was read with, or
+`CombinedSourceParam` dicts. It needs Kaiten 26.12.0 or later.
 
 ### Billing
 
@@ -608,8 +683,15 @@ KaitenError
 │   ├── NotFoundError                404
 │   ├── ConflictError                409
 │   │   ├── ThresholdExceededError       a usage report refused at the cap
-│   │   └── TransactionIdReusedError     a usage report key spent on another report
+│   │   ├── TransactionIdReusedError     a usage report key spent on another report
+│   │   └── CellsToDecideError           a license version with an entitlement still to decide
 │   ├── UnprocessableEntityError     422
+│   │   ├── EntitlementIsCombinedError   an operation a combined entitlement does not take
+│   │   ├── ResourceLimitReachedError    a report past the ceiling of resources
+│   │   ├── NotPerResourceError          a resource operation on an entitlement counted per instance
+│   │   ├── ResourceKeyRequiredError     a report without a resource key, counted per resource
+│   │   ├── ResourceKeyNotAllowedError   a report with a resource key, counted per instance
+│   │   └── InvalidResourceKeyError      a resource key the API refused
 │   ├── RateLimitError               429
 │   └── InternalServerError          5xx
 │       └── ServiceUnavailableError      503
@@ -620,7 +702,8 @@ KaitenError
 ```
 
 A bad argument is refused before anything is sent, with a plain `ValueError` or `TypeError`: a
-missing `base_url`, a datetime without a timezone, a usage value that is not a number.
+missing `base_url`, a datetime without a timezone, a usage value that is not a number, a slug
+or key that is `.` or `..` (the request URL would resolve it, and reach another operation).
 
 An `APIStatusError` keeps everything the API said. Branch on `code` rather than on the status:
 a 409 for a reached limit and a 409 for a taken slug share a status, not a meaning.
@@ -687,11 +770,11 @@ logging.getLogger("kaitencloud").setLevel(logging.INFO)
 
 ## API reference
 
-The Core API clients cover 210 of its 228 operations. Of the eighteen left out, twelve administer
+The Core API clients cover 232 of its 251 operations. Of the nineteen left out, twelve administer
 the people of an organization and their roles, which the console and the operational CLI do; four
 are a signed-in person's own notification feed and preferences — which an API token has no
-equivalent of — and two are the OFREP evaluation endpoints, which an
-[OpenFeature provider](#feature-flags) calls. The Platform API clients cover all 11 of its
+equivalent of; one writes the working notes of the console's License matrix; and two are the
+OFREP evaluation endpoints, which an [OpenFeature provider](#feature-flags) calls. The Platform API clients cover all 11 of its
 operations. The async clients have the same methods.
 
 <details>
@@ -932,6 +1015,11 @@ session (`kst_...`). Build the client with that token.
 | `client.instances.get_usage()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage` |
 | `client.instances.report_usage()` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage` |
 | `client.instances.report_usage_detailed()` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage` |
+| `client.instances.report_usage(resource_key=...)` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}/usage` |
+| `client.instances.report_usage_detailed(resource_key=...)` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}/usage` |
+| `client.instances.get_resource_usage()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}/usage` |
+| `client.instances.list_entitlement_resources()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources` |
+| `client.instances.delete_entitlement_resource()` | `DELETE /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}` |
 | `client.instances.list_usage_reports()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage/reports` |
 | `client.instances.export_usage_reports()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage/reports/export` |
 | `client.instances.export_organization_usage_reports()` | `GET /usage/reports/export` |
@@ -963,6 +1051,7 @@ session (`kst_...`). Build the client with that token.
 | `client.licenses.update()` | `PUT /licenses/{licenseSlug}` |
 | `client.licenses.delete()` | `DELETE /licenses/{licenseSlug}` |
 | `client.licenses.publish()` | `POST /licenses/{licenseSlug}/publish` |
+| `client.licenses.get_entitlement_notes()` | `GET /licenses/{licenseSlug}/entitlement-notes` |
 | `client.licenses.archive()` | `POST /licenses/{licenseSlug}/archive` |
 | `client.licenses.unarchive()` | `POST /licenses/{licenseSlug}/unarchive` |
 | `client.licenses.list_entitlements()` | `GET /licenses/{licenseSlug}/entitlements` |

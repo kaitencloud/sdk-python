@@ -16,6 +16,7 @@ from ...types import (
     ConversionRuleStatus,
     License,
     LicenseEntitlement,
+    LicenseEntitlementNote,
     LicenseType,
     PricingType,
 )
@@ -181,6 +182,11 @@ class AsyncLicenses(AsyncResource):
         Raises:
             ConflictError: The version is not a draft (``PublishLicense.NotADraft``). An
                 archived version goes back on sale with :meth:`unarchive`.
+            CellsToDecideError: An entitlement of the draft is still marked to decide in the
+                console's License matrix (``PublishLicense.CellsToDecide``);
+                ``entitlement_slugs`` names them, and :meth:`get_entitlement_notes` reads them
+                before publishing. Grant each one, which clears its mark. Kaiten 26.12.0 and
+                later.
         """
         return await self._api.send("POST", api_path("licenses", license_slug, "publish"), License)
 
@@ -221,6 +227,35 @@ class AsyncLicenses(AsyncResource):
         """Return every entitlement the license grants, with its value, walking all pages."""
         return await self._api.list_all(
             api_path("licenses", license_slug, "entitlements"), LicenseEntitlement
+        )
+
+    async def get_entitlement_notes(
+        self, license_slug: str
+    ) -> builtins.list[LicenseEntitlementNote]:
+        """Return the working notes on the cells of one license version, by entitlement slug.
+
+        The console's License matrix lets a person write a note on each cell -- an entitlement
+        of a version -- and mark the cell *to decide*: whether the version grants it, and with
+        which value, is still open. A note grants nothing and no instance reads it. There is one
+        note per entitlement that has one; notes on AI credit entitlements are left out while AI
+        credits are off for the organization.
+
+        ``to_decide`` is only ever set on a ``DRAFT`` version, and never on a cell the version
+        grants: granting the entitlement (:meth:`associate_entitlement`) clears the mark. A
+        version with a cell still to decide cannot be published -- :meth:`publish` raises
+        ``CellsToDecideError`` -- so read the notes first, keep those whose ``to_decide`` is
+        set, and grant each one or leave the version a draft::
+
+            open_cells = [
+                note.entitlement_slug
+                for note in client.licenses.get_entitlement_notes("growth-v2")
+                if note.to_decide
+            ]
+
+        Notes and marks are written in the console only. Needs Kaiten 26.12.0 or later.
+        """
+        return await self._api.get_list(
+            api_path("licenses", license_slug, "entitlement-notes"), LicenseEntitlementNote
         )
 
     async def get_entitlement(self, license_slug: str, entitlement_slug: str) -> LicenseEntitlement:

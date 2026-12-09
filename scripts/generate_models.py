@@ -93,6 +93,9 @@ CLASS_NAMES: dict[str, str] = {
     "ConversionRuleUpdatedDelivered": "ConversionRuleUpdated",
     "InstanceAIModelUsageUnauthorizedDelivered": "InstanceAIModelUsageUnauthorized",
     "ModelUpdatedDelivered": "ModelUpdated",
+    # The contract's name for a combined entitlement's source is the name the SDK published,
+    # in 1.1.0, for where an instance's entitlement comes from (license, addon, exception).
+    "EntitlementSource": "CombinedSource",
 }
 
 # Webhook payloads that are a resource plus who wrote the change, keyed to that resource's
@@ -243,6 +246,7 @@ ENUM_VOCABULARY: dict[tuple[str, frozenset[str]], str] = {
     ("kind", frozenset({"NOOP", "STRIPE"})): "BillingProviderKind",
     ("kind", frozenset({"SET", "ADD", "UNLIMITED"})): "ExceptionKind",
     ("kind", frozenset({"USER", "SERVICE", "SYSTEM"})): "ActorKind",
+    ("limitScope", frozenset({"INSTANCE", "RESOURCE"})): "LimitScope",
     ("lastSyncStatus", frozenset({"SUCCESS", "PARTIAL", "FAILED"})): "SyncStatus",
     # A model's modalities, in the AI catalogue.
     (
@@ -389,6 +393,7 @@ ENUM_VOCABULARY: dict[tuple[str, frozenset[str]], str] = {
     ),
     ("unitType", frozenset({"image", "second", "frame"})): "AiUnitType",
     ("usageHistoryRetentionSource", frozenset({"KBK", "ENV", "UNKNOWN"})): "RetentionSource",
+    ("usageSource", frozenset({"CALCULATED_USAGE", "COMBINED_USAGE"})): "UsageSource",
     ("via", frozenset({"customer_session", "checkout_session"})): "EventVia",
     ("voucherType", frozenset({"PRICE", "ENTITLEMENT_BOOST", "FLAG_GRANT", "COMPOSITE"})): (
         "VoucherType"
@@ -404,6 +409,8 @@ LATE_REQUIRED: dict[tuple[str, str], str] = {
     ("ConversionRule", "createdBy"): "AI credits before explainable charges",
     ("ConversionRule", "updatedBy"): "AI credits before explainable charges",
     ("ConversionRule", "grantedByAddons"): "AI credits before explainable charges",
+    ("CheckoutSession", "paymentMethodSaved"): "Kaiten 26.11 and older",
+    ("PortalEntitlement", "resources"): "Kaiten 26.11 and older",
 }
 
 # Attribute names that would shadow a pydantic.BaseModel member or a Python keyword, keyed by
@@ -482,6 +489,10 @@ ALIAS_DOCS: dict[str, str] = {
         "when nothing reported or read in the range, ``healthy`` otherwise."
     ),
     "LicenseTermStatus": "Where a license term stands: not started yet, active, or expired.",
+    "LimitScope": (
+        "What a NUMBER entitlement's limit applies to: one counter per ``INSTANCE``, or one "
+        "counter per ``RESOURCE`` of the instance, each measured against the same limit."
+    ),
     "NewAddonLifecycleState": (
         "The states an add-on may be created in: ``DRAFT``, or ``PUBLISHED`` to put it on "
         "sale at once."
@@ -525,6 +536,10 @@ ALIAS_DOCS: dict[str, str] = {
     ),
     "UsageBehavior": "How a usage report applies: ``append`` folds the value in, ``set`` overwrites it.",
     "UsageReportStatus": "Whether a usage report was persisted.",
+    "UsageSource": (
+        "Where a NUMBER entitlement's usage comes from: ``CALCULATED_USAGE``, reported by your "
+        "code, or ``COMBINED_USAGE``, the weighted sum of other entitlements' usage."
+    ),
     "VoucherDuration": "How long a price voucher's discount lasts.",
     "VoucherInvalidReason": "Why a voucher code would not apply.",
     "VoucherRule": "The redemption rule a voucher code failed.",
@@ -538,6 +553,14 @@ CLASS_DOCS: dict[str, str] = {
     "BasicTargeting": "A targeting rule that serves one variant to every context its CEL rule matches.",
     "BasicVariant": "A default variant that always serves one named variant.",
     "BooleanEntitlementValue": "A boolean entitlement value: whether a feature is included.",
+    "CombinedSource": (
+        "One source of a combined entitlement: an entitlement it sums, and the weight one unit "
+        "of it is worth."
+    ),
+    "CombinedSourceUsage": (
+        "One source of a combined entitlement as an instance uses it: its own usage and limit, "
+        "before its weight."
+    ),
     "Component": "A versioned building block of your product, that releases are made of.",
     "ConfigEntitlementValue": "A configuration entitlement value: a free-form object.",
     "Connector": "A connector registered with this Kaiten deployment.",
@@ -555,6 +578,10 @@ CLASS_DOCS: dict[str, str] = {
     "EntitlementGroup": "A named group of entitlements.",
     "EntitlementGroupSummary": "A reference to an entitlement group.",
     "EntitlementGroupUsage": "One entitlement's grant and usage within a group, for one instance.",
+    "EntitlementResource": (
+        "One resource of a per-resource entitlement on an instance, with its counter in its "
+        "current usage window."
+    ),
     "EntitlementUsage": "An instance's consumption of one entitlement, next to the grant it is measured against.",
     "ErrorDetail": "One validation problem inside an API error.",
     "FeatureFlag": "A feature flag: its variants, targeting rules and default variant.",
@@ -591,6 +618,10 @@ CLASS_DOCS: dict[str, str] = {
     "ServiceAccount": "A machine identity inside an organization, owning API tokens.",
     "SystemTokenIssuance": "A platform credential minted a token inside this organization.",
     "Token": "A token's metadata. Never its secret.",
+    "UsageResources": (
+        "How many resources of a per-resource entitlement hold a counter on an instance, and "
+        "how many of them have reached the limit."
+    ),
     "User": "A reference to the user behind an action.",
     "Variant": "One possible value of a feature flag.",
 }
@@ -826,14 +857,32 @@ class ModelModule:
         self.nullable_aliases: set[str] = set()
         self.classes: list[str] = []
         self.body: list[str] = []
+        # The schema each Python name was rendered from: two schemas under one name would
+        # render twice, the later definition silently replacing the earlier.
+        self.rendered_from: dict[str, str] = {}
 
     @property
     def exports(self) -> list[str]:
-        return sorted({*self.enums, *self.unions, *self.aliases, *self.classes})
+        groups = (set(self.enums), set(self.unions), set(self.aliases), set(self.classes))
+        clashes = sorted(
+            name
+            for i, group in enumerate(groups)
+            for other in groups[i + 1 :]
+            for name in group & other
+        )
+        if clashes:
+            # One name for two things: the later definition would silently replace the earlier.
+            raise SystemExit(f"two generated definitions share a name: {clashes}; rename one")
+        return sorted(set().union(*groups))
 
     def add_schema(self, name: str) -> None:
         schema = self.schemas[name]
         python = self.names[name]
+        claimed = self.rendered_from.setdefault(python, name)
+        if claimed != name:
+            raise SystemExit(
+                f"{claimed} and {name} would both be generated as {python}; rename one"
+            )
         if "properties" in schema or schema.get("type") == "object":
             self.classes.append(python)
             self.body += ["", *self.render_class(name, schema), ""]
@@ -874,7 +923,11 @@ class ModelModule:
                 else:
                     if not self.is_nullable(annotation):
                         annotation += " | None"
-                    default = f" = Field(default=None, alias={json.dumps(wire)})"
+                    default = (
+                        f" = Field(default=None, alias={json.dumps(wire)})"
+                        if attribute != wire
+                        else " = None"
+                    )
             elif wire in required:
                 default = f" = Field(alias={json.dumps(wire)})" if attribute != wire else ""
             else:
@@ -1007,7 +1060,13 @@ class ModelModule:
             if name is None:
                 raise SystemExit(f"{owner}: name the union of {members} in UNION_NAMES")
             tag = (node.get("discriminator") or {}).get("propertyName") or self.shared_tag(members)
-            self.unions[name] = (tag, [self.names[member] for member in members])
+            python_members = [self.names[member] for member in members]
+            known = self.unions.get(name)
+            if known is not None and known[1] != python_members:
+                raise SystemExit(
+                    f"{owner}: the union {name} is {known[1]} elsewhere, not {python_members}"
+                )
+            self.unions[name] = (tag, python_members)
             text = name
         return f"{text} | None" if nullable else text
 

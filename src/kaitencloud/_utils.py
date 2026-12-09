@@ -10,6 +10,7 @@ import email.utils
 import inspect
 import platform
 import random
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Mapping
@@ -61,12 +62,16 @@ def api_path(*segments: str) -> str:
 
     Slugs and names come from callers, not from the API, so they are escaped rather than
     trusted -- and an empty one is refused, because it would silently address the collection
-    instead of a member of it.
+    instead of a member of it. So are ``.`` and ``..``, which no escaping changes: httpx
+    resolves them, ``..`` with the segment before it, and the request would reach another
+    operation -- removing the add-on ``..`` from an instance would delete the instance.
     """
     escaped = []
     for segment in segments:
         if not isinstance(segment, str) or not segment.strip():
             raise ValueError(f"path segments must be non-empty strings, got {segment!r}")
+        if segment in {".", ".."}:
+            raise ValueError(f"a path segment cannot be . or .., got {segment!r}")
         escaped.append(quote(segment, safe=""))
     return "/" + "/".join(escaped)
 
@@ -190,6 +195,26 @@ def check_limit(limit: int | None) -> int | None:
     if limit is not None and limit < 1:
         raise ValueError(f"limit must be at least 1, got {limit}")
     return limit
+
+
+KEY_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+"""Kaiten's grammar for a key a caller makes: a transaction id, a resource key."""
+
+
+def check_resource_key(value: str) -> str:
+    """``value``, when the API accepts it as a resource key; ``ValueError`` otherwise.
+
+    Checked before anything is sent, because the key is a path segment: ``.`` and ``..``
+    would be resolved away on the way out, and address the entitlement instead of one of its
+    resources. :func:`api_path` refuses them too; they are refused here first so that every
+    malformed key gets the same message.
+    """
+    if not isinstance(value, str) or not KEY_PATTERN.fullmatch(value) or value in {".", ".."}:
+        raise ValueError(
+            "a resource key is 1 to 128 characters among letters, digits and . _ : -, and "
+            f"neither . nor .., got {value!r}"
+        )
+    return value
 
 
 def validate_uuid(value: str, name: str) -> str:

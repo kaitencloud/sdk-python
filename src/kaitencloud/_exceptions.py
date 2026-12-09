@@ -27,21 +27,28 @@ __all__ = [
     "AiUsageUnsupportedError",
     "AuthenticationError",
     "BadRequestError",
+    "CellsToDecideError",
     "ConflictError",
     "CredentialError",
+    "EntitlementIsCombinedError",
     "IdempotencyKeyReusedError",
     "InsufficientCreditsError",
     "InternalServerError",
     "InvalidIdempotencyKeyError",
     "InvalidRefundError",
+    "InvalidResourceKeyError",
     "KaitenError",
     "ModelNotAuthorizedError",
     "NotFoundError",
+    "NotPerResourceError",
     "NothingToRefundError",
     "PaginationError",
     "PermissionDeniedError",
     "RateLimitError",
     "RefundExceedsRefundableError",
+    "ResourceKeyNotAllowedError",
+    "ResourceKeyRequiredError",
+    "ResourceLimitReachedError",
     "ServiceUnavailableError",
     "ThresholdExceededError",
     "TransactionIdReusedError",
@@ -200,6 +207,50 @@ class UnprocessableEntityError(APIStatusError):
     """The API answered 422: the request is well-formed but its content is refused."""
 
 
+class EntitlementIsCombinedError(UnprocessableEntityError):
+    """The operation refuses a combined entitlement (``usage_source`` ``COMBINED_USAGE``).
+
+    A combined entitlement's usage is the weighted sum of its sources', computed when it is
+    read: it takes no usage report, has no usage history of its own, and is never granted,
+    priced, boosted or given an exception. Report on, grant or price its sources instead. The
+    code names the operation, ``<Operation>.EntitlementIsCombined``.
+    """
+
+
+class ResourceLimitReachedError(UnprocessableEntityError):
+    """A usage report would open a resource past the ceiling of resources.
+
+    An entitlement that counts per resource holds at most so many resource counters on one
+    instance -- 10,000 unless the deployment sets another ceiling. The report was refused and
+    no counter was created; ``instances.delete_entitlement_resource()`` frees a place.
+    """
+
+
+class NotPerResourceError(UnprocessableEntityError):
+    """A resource operation on an entitlement whose limit applies per instance.
+
+    ``get_resource_usage()``, ``list_entitlement_resources()`` and
+    ``delete_entitlement_resource()`` take an entitlement whose ``limit_scope`` is
+    ``RESOURCE``. The code names the operation, ``<Operation>.NotPerResource``.
+    """
+
+
+class InvalidResourceKeyError(UnprocessableEntityError):
+    """The API refused a resource key: ``<Operation>.InvalidResourceKey``.
+
+    The SDK refuses a malformed key with a ``ValueError`` before sending anything, so this is
+    raised only if the API's rule is stricter than the SDK's.
+    """
+
+
+class ResourceKeyRequiredError(UnprocessableEntityError):
+    """A usage report without a ``resource_key`` on an entitlement that counts per resource."""
+
+
+class ResourceKeyNotAllowedError(UnprocessableEntityError):
+    """A usage report with a ``resource_key`` on an entitlement that counts per instance."""
+
+
 class InsufficientCreditsError(ThresholdExceededError):
     """An AI usage reservation does not fit in what is left of the credit pool.
 
@@ -297,6 +348,19 @@ class RefundExceedsRefundableError(ConflictError):
         return None
 
 
+class CellsToDecideError(ConflictError):
+    """A license version with an entitlement still to decide cannot be published.
+
+    The entitlements still to decide are marked in the console's License matrix;
+    :attr:`entitlement_slugs` lists them, as the API reports them.
+    """
+
+    @property
+    def entitlement_slugs(self) -> list[str]:
+        """The slugs of the entitlements still to decide on the version."""
+        return [str(error.value) for error in self.errors if error.value is not None]
+
+
 class IdempotencyKeyReusedError(ConflictError):
     """The idempotency key was already spent on another refund, or on another request body.
 
@@ -352,6 +416,20 @@ _STATUS_ERRORS: Mapping[int, type[APIStatusError]] = {
 }
 
 
+# The typed error of a code any operation may answer, by status and by the last segment of the
+# code, whose first segment names the operation. Only codes the API documents are here, and they
+# apply only where the call did not ask for its own error class for that status.
+_CODE_ERRORS: Mapping[tuple[int, str], type[APIStatusError]] = {
+    (409, "CellsToDecide"): CellsToDecideError,
+    (422, "EntitlementIsCombined"): EntitlementIsCombinedError,
+    (422, "ResourceLimitReached"): ResourceLimitReachedError,
+    (422, "NotPerResource"): NotPerResourceError,
+    (422, "InvalidResourceKey"): InvalidResourceKeyError,
+    (422, "ResourceKeyRequired"): ResourceKeyRequiredError,
+    (422, "ResourceKeyNotAllowed"): ResourceKeyNotAllowedError,
+}
+
+
 def make_status_error(
     response: httpx.Response,
     *,
@@ -359,10 +437,13 @@ def make_status_error(
 ) -> APIStatusError:
     """Build the error for a non-2xx ``response``."""
     status = response.status_code
-    error_class = (overrides or {}).get(status) or _STATUS_ERRORS.get(status)
+    problem = parse_problem(response)
+    error_class = (overrides or {}).get(status)
+    if error_class is None and problem is not None and problem.code:
+        error_class = _CODE_ERRORS.get((status, problem.code.rpartition(".")[2]))
+    error_class = error_class or _STATUS_ERRORS.get(status)
     if error_class is None:
         error_class = InternalServerError if status >= 500 else APIStatusError
-    problem = parse_problem(response)
     return error_class(_message(response, problem), response=response, problem=problem)
 
 

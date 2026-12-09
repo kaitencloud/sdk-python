@@ -26,6 +26,7 @@ __all__ = [
     "AiUsageParam",
     "BasicTargetingParam",
     "BasicVariantParam",
+    "CombinedSourceParam",
     "DefaultVariantParam",
     "IntegrationParam",
     "MinimumAmountParam",
@@ -146,6 +147,22 @@ class VoucherGrantParam(TypedDict, total=False):
 
     value: bool | dict[str, Any]
     """What a BOOLEAN or CONFIG ``SET`` grant sets."""
+
+
+class CombinedSourceParam(TypedDict, total=False):
+    """One source of a combined entitlement: an entitlement it sums, and that source's weight.
+
+    The keys are the API's, so an entitlement's ``to_dict()["sources"]`` can be sent back.
+    """
+
+    entitlementSlug: Required[str]
+    """The source entitlement: a NUMBER or NUMBER_AI_CREDIT entitlement, not combined itself,
+    that counts per instance."""
+
+    weight: str | int | Decimal
+    """What one unit of the source is worth in the combined entitlement: strictly positive, up
+    to 8 integer digits and 10 decimals, sent as an exact decimal string (``"0.4"``). 1 when
+    omitted. A ``float`` is refused: it cannot say ``0.1`` exactly."""
 
 
 class MinimumAmountParam(TypedDict):
