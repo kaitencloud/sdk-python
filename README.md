@@ -231,7 +231,18 @@ and `include_versions=True` adds the whole history. `licenses.archive()` withdra
 from sale: the instances already on it keep it, and no new one can take it until
 `licenses.unarchive()`. A draft with an entitlement still marked to decide in the console's
 License matrix is not published: `licenses.publish()` raises `CellsToDecideError`, whose
-`entitlement_slugs` names them.
+`entitlement_slugs` names them. `licenses.get_entitlement_notes()` reads the matrix's notes on a
+version beforehand, so a script can see which cells are still to decide and grant each one,
+which clears its mark (notes and marks are written in the console; Kaiten 26.12.0 or later):
+
+```python
+to_decide = [
+    n.entitlement_slug for n in client.licenses.get_entitlement_notes("growth-v2") if n.to_decide
+]
+for slug in to_decide:
+    client.licenses.associate_entitlement("growth-v2", slug, 100)
+client.licenses.publish("growth-v2")
+```
 
 ### Customers and instances
 
@@ -753,11 +764,11 @@ logging.getLogger("kaitencloud").setLevel(logging.INFO)
 
 ## API reference
 
-The Core API clients cover 231 of its 251 operations. Of the twenty left out, twelve administer
+The Core API clients cover 232 of its 251 operations. Of the nineteen left out, twelve administer
 the people of an organization and their roles, which the console and the operational CLI do; four
 are a signed-in person's own notification feed and preferences — which an API token has no
-equivalent of; two are the working notes of the console's License matrix; and two are the OFREP
-evaluation endpoints, which an [OpenFeature provider](#feature-flags) calls. The Platform API clients cover all 11 of its
+equivalent of; one writes the working notes of the console's License matrix; and two are the
+OFREP evaluation endpoints, which an [OpenFeature provider](#feature-flags) calls. The Platform API clients cover all 11 of its
 operations. The async clients have the same methods.
 
 <details>
@@ -1034,6 +1045,7 @@ session (`kst_...`). Build the client with that token.
 | `client.licenses.update()` | `PUT /licenses/{licenseSlug}` |
 | `client.licenses.delete()` | `DELETE /licenses/{licenseSlug}` |
 | `client.licenses.publish()` | `POST /licenses/{licenseSlug}/publish` |
+| `client.licenses.get_entitlement_notes()` | `GET /licenses/{licenseSlug}/entitlement-notes` |
 | `client.licenses.archive()` | `POST /licenses/{licenseSlug}/archive` |
 | `client.licenses.unarchive()` | `POST /licenses/{licenseSlug}/unarchive` |
 | `client.licenses.list_entitlements()` | `GET /licenses/{licenseSlug}/entitlements` |

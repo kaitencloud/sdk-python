@@ -652,6 +652,10 @@ CASES = [
         forbidden=frozenset({"slug", "version", "familySlug", "familyId", "lifecycleState"}),
     ),
     Case("delete-license", lambda c: c.licenses.delete("growth-v2")),
+    Case(
+        "get-license-entitlement-notes",
+        lambda c: c.licenses.get_entitlement_notes("growth-v2"),
+    ),
     Case("publish-license", lambda c: c.licenses.publish("growth-v2")),
     Case("archive-license", lambda c: c.licenses.archive("growth-v2")),
     Case("unarchive-license", lambda c: c.licenses.unarchive("growth-v2")),

@@ -41,6 +41,11 @@ public API, a minor version adds to it, and a patch version fixes it.
   `EntitlementResource`; `UsageReport.resource_key`; `resources` on `EntitlementGroupUsage` and
   `PortalEntitlement`; `CheckoutSession.payment_method_saved`, true once the buyer's
   payment method is saved, while an open session is being completed.
+- `licenses.get_entitlement_notes()`, on `GET /licenses/{licenseSlug}/entitlement-notes`: the
+  working notes on the cells of a license version in the console's License matrix, as
+  `LicenseEntitlementNote`, one per entitlement that has one, by entitlement slug. Keep those
+  whose `to_decide` is set to know, before `licenses.publish()`, which cells would raise
+  `CellsToDecideError`; granting an entitlement clears its mark.
 - The `INSTANCE_ENTITLEMENT_RESOURCE_DELETED` webhook event,
   `InstanceEntitlementResourceDeletedEvent`, and `resource_key` on the usage events: 126 events
   in all.
@@ -54,8 +59,9 @@ public API, a minor version adds to it, and a patch version fixes it.
 - The contract's schema for a combined entitlement's source is named `EntitlementSource`, a
   name this package already exports for where an instance's entitlement comes from. It is
   published as `CombinedSource`, and `EntitlementSource` keeps its meaning.
-- The two operations on a license version's entitlement notes are left out, as console
-  authoring: the Core clients cover 231 of the contract's 251 operations.
+- Writing a license version's entitlement notes and marks is left out, as console authoring; a
+  caller decides a cell by granting it. The Core clients cover 232 of the contract's 251
+  operations.
 
 ## [1.3.0] - 2026-12-01
 

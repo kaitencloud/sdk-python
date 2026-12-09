@@ -414,3 +414,57 @@ def test_a_code_without_a_typed_error_keeps_its_status_error(
     with pytest.raises(error) as raised:
         client.licenses.publish("growth-v2")
     assert type(raised.value) is error
+
+
+# -- a license version's entitlement notes ------------------------------------------------------
+
+NOTES = [
+    {
+        "entitlementSlug": "premium-support",
+        "note": "Ask sales whether this tier keeps priority support",
+        "toDecide": True,
+        "createdBy": {"id": "u1"},
+        "createdAt": "2026-12-01T12:00:00Z",
+        "updatedBy": {"id": "u2"},
+        "updatedAt": "2026-12-02T12:00:00Z",
+    },
+    {
+        "entitlementSlug": "seats",
+        "note": "Matches the 2026 price list",
+        "toDecide": False,
+        "createdBy": {"id": "u1"},
+        "createdAt": "2026-12-01T12:00:00Z",
+        "updatedBy": {"id": "u1"},
+        "updatedAt": "2026-12-01T12:00:00Z",
+    },
+]
+
+
+def test_the_notes_say_which_cells_are_still_to_decide(make_client: Callable[..., Any]) -> None:
+    client, recorder = make_client(respond(200, NOTES))
+
+    notes = client.licenses.get_entitlement_notes("growth-v2")
+
+    assert (recorder.only.method, recorder.only.url.path) == (
+        "GET",
+        "/api/licenses/growth-v2/entitlement-notes",
+    )
+    assert [note.entitlement_slug for note in notes if note.to_decide] == ["premium-support"]
+    assert notes[0].updated_by.id == "u2"
+    assert notes[1].to_dict() == NOTES[1]
+
+
+def test_a_version_without_notes_has_none(make_client: Callable[..., Any]) -> None:
+    client, _ = make_client(respond(200, []))
+    assert client.licenses.get_entitlement_notes("growth-v2") == []
+
+
+def test_the_async_client_reads_the_notes_too(make_async_client: Callable[..., Any]) -> None:
+    async def scenario() -> list[str]:
+        client, recorder = make_async_client(respond(200, NOTES))
+        async with client:
+            notes = await client.licenses.get_entitlement_notes("growth-v2")
+        assert recorder.only.url.path == "/api/licenses/growth-v2/entitlement-notes"
+        return [note.entitlement_slug for note in notes if note.to_decide]
+
+    assert asyncio.run(scenario()) == ["premium-support"]

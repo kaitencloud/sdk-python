@@ -234,6 +234,7 @@ __all__ = [
     "LicenseDelivered",
     "LicenseEntitlement",
     "LicenseEntitlementDelivered",
+    "LicenseEntitlementNote",
     "LicenseEntitlementType",
     "LicenseFamilyView",
     "LicenseFamilyViewDelivered",
@@ -4399,6 +4400,32 @@ class LicenseEntitlement(KaitenModel):
     """
 
 
+class LicenseEntitlementNote(KaitenModel):
+    created_at: datetime = Field(alias="createdAt")
+    """When a note was first written on this cell"""
+
+    created_by: User = Field(alias="createdBy")
+    """Who first wrote a note on this cell"""
+
+    entitlement_slug: str = Field(alias="entitlementSlug")
+    """Slug of the entitlement the note is about"""
+
+    note: str
+    """The note's text, at most 500 characters; empty when the cell is only marked to decide"""
+
+    to_decide: bool = Field(alias="toDecide")
+    """Whether the cell is still to decide: whether the version grants the entitlement, and
+    with which value, is open. Only on a DRAFT version, and never on a cell the version
+    grants.
+    """
+
+    updated_at: datetime = Field(alias="updatedAt")
+    """When the note or its mark last changed"""
+
+    updated_by: User = Field(alias="updatedBy")
+    """Who last changed the note or its mark, a new grant clearing the mark included"""
+
+
 class LicenseFamilyView(KaitenModel):
     """A license family -- the product -- resolved to one of its versions."""
 
@@ -7903,6 +7930,7 @@ for _model in (
     InvoiceSummary,
     License,
     LicenseEntitlement,
+    LicenseEntitlementNote,
     LicenseFamilyView,
     LicenseTerm,
     LineDifference,

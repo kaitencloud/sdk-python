@@ -277,6 +277,7 @@ core:
     associate-entitlement-with-license: licenses.associate_entitlement
     update-license-entitlement: licenses.update_entitlement
     delete-license-entitlement: licenses.delete_entitlement
+    get-license-entitlement-notes: licenses.get_entitlement_notes
     publish-license: licenses.publish
     archive-license: licenses.archive
     unarchive-license: licenses.unarchive
@@ -353,14 +354,12 @@ core:
     UpdateRole: Scope-group authoring by a human administrator.
     DeleteRole: Scope-group lifecycle, administered by a human.
 
-    get-license-entitlement-notes: >-
-      The working notes of the console's License matrix: a text and a "to decide" mark per
-      cell of a license version, which grant nothing and which no instance reads. They are
-      console authoring, and kaiten's own operation-coverage test declares this operation and
-      the one below console-only for that reason.
     update-license-entitlement-notes: >-
-      The console's edit of the License matrix's working notes. A version with a cell still to
-      decide cannot be published, which licenses.publish() raises as CellsToDecideError.
+      The console writes the working notes of its License matrix: a text and a "to decide"
+      mark per cell of a license version, which grant nothing and which no instance reads.
+      A caller decides a cell by granting the entitlement (licenses.associate_entitlement()),
+      which clears the mark; licenses.get_entitlement_notes() reads which cells are still to
+      decide before licenses.publish() would raise CellsToDecideError.
 
 platform:
   operations:
