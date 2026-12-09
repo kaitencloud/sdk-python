@@ -16,6 +16,10 @@ public API, a minor version adds to it, and a patch version fixes it.
   soon as one such price was in the answer. `PublicMeter.entitlement_slug` is now `str | None`:
   the sale unit and the price's label still say what is sold. No other field of the contract
   became optional or nullable in 26.12.0.
+- A slug, name or key that is `.` or `..` is refused with a `ValueError` before anything is
+  sent. httpx resolved it in the request URL, `..` with the segment before it, so the request
+  reached another operation: `billing.instance_addons.detach("acme", "..")` sent
+  `DELETE /instances/acme`, the request that deletes the instance.
 
 ### Added
 
@@ -28,13 +32,16 @@ public API, a minor version adds to it, and a patch version fixes it.
   `export_usage_reports()` take a `resource_key` filter. A malformed key, `.` and `..` included,
   is refused with a `ValueError` before anything is sent.
 - Combined entitlements. `entitlements.create()` and `update()` take `usage_source` and
-  `sources`, a list of `CombinedSourceParam` whose weights are sent as exact decimal strings; a
-  `float` weight is refused. The usage of a combined entitlement details each source in
+  `sources`, a list of `CombinedSourceParam` whose weights are sent as exact decimal strings,
+  or the `CombinedSource` models an entitlement was read with; a `float` weight is refused. The usage of a combined entitlement details each source in
   `EntitlementUsage.sources`.
 - `EntitlementIsCombinedError`, raised by any operation that refuses a combined entitlement
   (`<Operation>.EntitlementIsCombined`); `ResourceLimitReachedError`, for a report past the
-  ceiling of resources; and `CellsToDecideError`, raised by `licenses.publish()` while an
-  entitlement of the draft is still to decide, with the `entitlement_slugs` it names.
+  ceiling of resources; `NotPerResourceError`, `ResourceKeyRequiredError`,
+  `ResourceKeyNotAllowedError` and `InvalidResourceKeyError`, for the refusals of a resource
+  operation or a report that does not fit the entitlement's `limit_scope`; and
+  `CellsToDecideError`, raised by `licenses.publish()` while an entitlement of the draft is still
+  to decide, with the `entitlement_slugs` it names.
 - Models and fields: `Entitlement.limit_scope`, `usage_source` and `sources` (`LimitScope`,
   `UsageSource`, `CombinedSource`); `resource_key`, `resources` and `sources` on
   `EntitlementUsage` and `ReportedEntitlementUsage` (`UsageResources`, `CombinedSourceUsage`);

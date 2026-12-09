@@ -392,7 +392,8 @@ A weight is an exact decimal, given as a string, an `int` or a `Decimal`, never 
 sources share one reset window, which the combined entitlement takes. A combined entitlement
 takes no usage report and has no usage history of its own, and it is never granted, priced,
 boosted or given an exception: each of those raises `EntitlementIsCombinedError`. An update
-replaces its sources as a whole. It needs Kaiten 26.12.0 or later.
+replaces its sources as a whole: pass back the `sources` the entitlement was read with, or
+`CombinedSourceParam` dicts. It needs Kaiten 26.12.0 or later.
 
 ### Billing
 
@@ -686,7 +687,11 @@ KaitenError
 │   │   └── CellsToDecideError           a license version with an entitlement still to decide
 │   ├── UnprocessableEntityError     422
 │   │   ├── EntitlementIsCombinedError   an operation a combined entitlement does not take
-│   │   └── ResourceLimitReachedError    a report past the ceiling of resources
+│   │   ├── ResourceLimitReachedError    a report past the ceiling of resources
+│   │   ├── NotPerResourceError          a resource operation on an entitlement counted per instance
+│   │   ├── ResourceKeyRequiredError     a report without a resource key, counted per resource
+│   │   ├── ResourceKeyNotAllowedError   a report with a resource key, counted per instance
+│   │   └── InvalidResourceKeyError      a resource key the API refused
 │   ├── RateLimitError               429
 │   └── InternalServerError          5xx
 │       └── ServiceUnavailableError      503
@@ -697,7 +702,8 @@ KaitenError
 ```
 
 A bad argument is refused before anything is sent, with a plain `ValueError` or `TypeError`: a
-missing `base_url`, a datetime without a timezone, a usage value that is not a number.
+missing `base_url`, a datetime without a timezone, a usage value that is not a number, a slug
+or key that is `.` or `..` (the request URL would resolve it, and reach another operation).
 
 An `APIStatusError` keeps everything the API said. Branch on `code` rather than on the status:
 a 409 for a reached limit and a 409 for a taken slug share a status, not a meaning.

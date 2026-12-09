@@ -14,6 +14,7 @@ from typing import Any
 from ..._utils import api_path, compact
 from ...types import (
     AggregationMethod,
+    CombinedSource,
     CombinedSourceParam,
     Entitlement,
     EntitlementType,
@@ -64,7 +65,7 @@ class Entitlements(Resource):
         sale_unit_plural: str | None = None,
         sale_unit_factor: float | None = None,
         usage_source: UsageSource | None = None,
-        sources: Sequence[CombinedSourceParam] | None = None,
+        sources: Sequence[CombinedSourceParam | CombinedSource] | None = None,
         limit_scope: LimitScope | None = None,
     ) -> Entitlement:
         """Create an entitlement.
@@ -170,7 +171,7 @@ class Entitlements(Resource):
         sale_unit_plural: str | None = None,
         sale_unit_factor: float | None = None,
         usage_source: UsageSource | None = None,
-        sources: Sequence[CombinedSourceParam] | None = None,
+        sources: Sequence[CombinedSourceParam | CombinedSource] | None = None,
         limit_scope: LimitScope | None = None,
     ) -> None:
         """Replace an entitlement's definition.
@@ -182,7 +183,8 @@ class Entitlements(Resource):
         cannot be changed. See :meth:`create` for what each field means.
 
         A combined entitlement replaces its ``sources`` and their weights as a whole, and an
-        update without them is refused. Its reset window is its sources': leave
+        update without them is refused: pass back the ``sources`` it was read with, or
+        :class:`CombinedSourceParam` dicts. Its reset window is its sources': leave
         ``reset_period`` and ``reset_anchor`` out, or send the window the sources share.
         Changing the sources or a weight re-values the usage and the limit every instance reads
         at once, the current window included.
@@ -236,7 +238,7 @@ def _fields(
     sale_unit_plural: str | None,
     sale_unit_factor: float | None,
     usage_source: UsageSource | None,
-    sources: Sequence[CombinedSourceParam] | None,
+    sources: Sequence[CombinedSourceParam | CombinedSource] | None,
     limit_scope: LimitScope | None,
 ) -> dict[str, Any]:
     return {
@@ -263,13 +265,22 @@ def _fields(
 _WEIGHT = re.compile(r"[0-9]{1,8}(\.[0-9]{1,10})?")
 
 
-def _sources(sources: Sequence[CombinedSourceParam]) -> list[dict[str, Any]]:
-    """A combined entitlement's sources as the API takes them, each weight an exact decimal."""
+def _sources(sources: Sequence[CombinedSourceParam | CombinedSource]) -> list[dict[str, Any]]:
+    """A combined entitlement's sources as the API takes them, each weight an exact decimal.
+
+    Each is a :class:`CombinedSourceParam` or a :class:`CombinedSource` as an entitlement was
+    read with, so that an update can send the sources back unchanged.
+    """
     body = []
     for source in sources:
-        entry: dict[str, Any] = {"entitlementSlug": source["entitlementSlug"]}
-        if "weight" in source:
-            entry["weight"] = _weight(source["weight"])
+        if isinstance(source, CombinedSource):
+            entry: dict[str, Any] = {"entitlementSlug": source.entitlement_slug}
+            if source.weight is not None:
+                entry["weight"] = _weight(source.weight)
+        else:
+            entry = {"entitlementSlug": source["entitlementSlug"]}
+            if "weight" in source:
+                entry["weight"] = _weight(source["weight"])
         body.append(entry)
     return body
 

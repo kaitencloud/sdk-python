@@ -36,14 +36,18 @@ __all__ = [
     "InternalServerError",
     "InvalidIdempotencyKeyError",
     "InvalidRefundError",
+    "InvalidResourceKeyError",
     "KaitenError",
     "ModelNotAuthorizedError",
     "NotFoundError",
+    "NotPerResourceError",
     "NothingToRefundError",
     "PaginationError",
     "PermissionDeniedError",
     "RateLimitError",
     "RefundExceedsRefundableError",
+    "ResourceKeyNotAllowedError",
+    "ResourceKeyRequiredError",
     "ResourceLimitReachedError",
     "ServiceUnavailableError",
     "ThresholdExceededError",
@@ -222,6 +226,31 @@ class ResourceLimitReachedError(UnprocessableEntityError):
     """
 
 
+class NotPerResourceError(UnprocessableEntityError):
+    """A resource operation on an entitlement whose limit applies per instance.
+
+    ``get_resource_usage()``, ``list_entitlement_resources()`` and
+    ``delete_entitlement_resource()`` take an entitlement whose ``limit_scope`` is
+    ``RESOURCE``. The code names the operation, ``<Operation>.NotPerResource``.
+    """
+
+
+class InvalidResourceKeyError(UnprocessableEntityError):
+    """The API refused a resource key: ``<Operation>.InvalidResourceKey``.
+
+    The SDK refuses a malformed key with a ``ValueError`` before sending anything, so this is
+    raised only if the API's rule is stricter than the SDK's.
+    """
+
+
+class ResourceKeyRequiredError(UnprocessableEntityError):
+    """A usage report without a ``resource_key`` on an entitlement that counts per resource."""
+
+
+class ResourceKeyNotAllowedError(UnprocessableEntityError):
+    """A usage report with a ``resource_key`` on an entitlement that counts per instance."""
+
+
 class InsufficientCreditsError(ThresholdExceededError):
     """An AI usage reservation does not fit in what is left of the credit pool.
 
@@ -394,6 +423,10 @@ _CODE_ERRORS: Mapping[tuple[int, str], type[APIStatusError]] = {
     (409, "CellsToDecide"): CellsToDecideError,
     (422, "EntitlementIsCombined"): EntitlementIsCombinedError,
     (422, "ResourceLimitReached"): ResourceLimitReachedError,
+    (422, "NotPerResource"): NotPerResourceError,
+    (422, "InvalidResourceKey"): InvalidResourceKeyError,
+    (422, "ResourceKeyRequired"): ResourceKeyRequiredError,
+    (422, "ResourceKeyNotAllowed"): ResourceKeyNotAllowedError,
 }
 
 

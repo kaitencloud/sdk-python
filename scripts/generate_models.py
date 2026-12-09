@@ -857,6 +857,9 @@ class ModelModule:
         self.nullable_aliases: set[str] = set()
         self.classes: list[str] = []
         self.body: list[str] = []
+        # The schema each Python name was rendered from: two schemas under one name would
+        # render twice, the later definition silently replacing the earlier.
+        self.rendered_from: dict[str, str] = {}
 
     @property
     def exports(self) -> list[str]:
@@ -875,6 +878,11 @@ class ModelModule:
     def add_schema(self, name: str) -> None:
         schema = self.schemas[name]
         python = self.names[name]
+        claimed = self.rendered_from.setdefault(python, name)
+        if claimed != name:
+            raise SystemExit(
+                f"{claimed} and {name} would both be generated as {python}; rename one"
+            )
         if "properties" in schema or schema.get("type") == "object":
             self.classes.append(python)
             self.body += ["", *self.render_class(name, schema), ""]
@@ -1052,7 +1060,13 @@ class ModelModule:
             if name is None:
                 raise SystemExit(f"{owner}: name the union of {members} in UNION_NAMES")
             tag = (node.get("discriminator") or {}).get("propertyName") or self.shared_tag(members)
-            self.unions[name] = (tag, [self.names[member] for member in members])
+            python_members = [self.names[member] for member in members]
+            known = self.unions.get(name)
+            if known is not None and known[1] != python_members:
+                raise SystemExit(
+                    f"{owner}: the union {name} is {known[1]} elsewhere, not {python_members}"
+                )
+            self.unions[name] = (tag, python_members)
             text = name
         return f"{text} | None" if nullable else text
 

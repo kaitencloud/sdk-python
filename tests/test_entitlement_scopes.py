@@ -24,6 +24,10 @@ from kaitencloud import (
     CellsToDecideError,
     ConflictError,
     EntitlementIsCombinedError,
+    InvalidResourceKeyError,
+    NotPerResourceError,
+    ResourceKeyNotAllowedError,
+    ResourceKeyRequiredError,
     ResourceLimitReachedError,
     ThresholdExceededError,
     UnprocessableEntityError,
@@ -105,6 +109,33 @@ def test_a_malformed_resource_key_is_refused_before_anything_is_sent(
     with pytest.raises(ValueError, match="resource key"):
         call(client, key)
     assert not recorder
+
+
+@pytest.mark.parametrize("slug", [".", ".."])
+@pytest.mark.parametrize(
+    "call",
+    [
+        # ".." would resolve to DELETE /instances/acme-production: the instance itself.
+        lambda c, slug: c.billing.instance_addons.detach("acme-production", slug),
+        lambda c, slug: c.billing.instance_addons.detach(slug, "extra-seats"),
+        lambda c, slug: c.instances.report_usage("acme-production", slug, 1),
+        lambda c, slug: c.licenses.list_entitlements(slug),
+    ],
+    ids=["detach-addon", "detach-instance", "report", "list"],
+)
+def test_a_dot_segment_in_any_path_parameter_is_refused_before_anything_is_sent(
+    make_client: Callable[..., Any], call: Callable[[Any, str], Any], slug: str
+) -> None:
+    client, recorder = make_client(respond(204))
+    with pytest.raises(ValueError, match="path segment"):
+        call(client, slug)
+    assert not recorder
+
+
+def test_a_slug_with_dots_inside_is_sent(make_client: Callable[..., Any]) -> None:
+    client, recorder = make_client(respond(204))
+    client.billing.instance_addons.detach("acme-production", "..x")
+    assert recorder.only.url.raw_path == b"/api/instances/acme-production/addons/..x"
 
 
 def test_the_longest_resource_key_is_accepted(make_client: Callable[..., Any]) -> None:
@@ -282,6 +313,28 @@ def test_an_entitlements_sources_can_be_sent_back_as_read(make_client: Callable[
     assert body(recorder.only)["usageSource"] == "COMBINED_USAGE"
 
 
+def test_an_entitlements_source_models_can_be_sent_back_as_they_are(
+    make_client: Callable[..., Any],
+) -> None:
+    read = {
+        **ENTITLEMENT,
+        "usageSource": "COMBINED_USAGE",
+        "sources": [
+            {"entitlementSlug": "exa-credits", "weight": "0.4"},
+            {"entitlementSlug": "crawl-credits"},
+        ],
+    }
+    client, _ = make_client(respond(200, read))
+    entitlement = client.entitlements.get("research-credits")
+
+    client, recorder = make_client(respond(204))
+    client.entitlements.update(
+        "research-credits", name=entitlement.name, sources=entitlement.sources
+    )
+
+    assert body(recorder.only)["sources"] == read["sources"]
+
+
 @pytest.mark.parametrize(
     "weight",
     [0.4, True, "0", "0.0", "-1", "1e3", "123456789", "0.12345678901", "", Decimal("NaN")],
@@ -372,6 +425,42 @@ def test_a_report_past_the_ceiling_of_resources_raises_its_typed_error(
     assert len(recorder) == 1
 
 
+@pytest.mark.parametrize(
+    ("code", "error", "call"),
+    [
+        (
+            "ListEntitlementResources.NotPerResource",
+            NotPerResourceError,
+            lambda c: c.instances.list_entitlement_resources("acme-production", "seats"),
+        ),
+        (
+            "GetEntitlementResourceUsage.InvalidResourceKey",
+            InvalidResourceKeyError,
+            lambda c: c.instances.get_resource_usage("acme-production", "sources", "workspace:42"),
+        ),
+        (
+            "ReportEntitlementUsageMetric.ResourceKeyRequired",
+            ResourceKeyRequiredError,
+            lambda c: c.instances.report_usage("acme-production", "sources", 1),
+        ),
+        (
+            "ReportEntitlementUsageMetric.ResourceKeyNotAllowed",
+            ResourceKeyNotAllowedError,
+            lambda c: c.instances.report_usage("acme-production", "seats", 1, resource_key="x"),
+        ),
+    ],
+    ids=["not-per-resource", "invalid-key", "key-required", "key-not-allowed"],
+)
+def test_the_refusals_of_a_per_resource_entitlement_raise_their_typed_errors(
+    make_client: Callable[..., Any], code: str, error: type[Exception], call: Callable[[Any], Any]
+) -> None:
+    client, _ = make_client(respond(422, problem(422, code)))
+    with pytest.raises(error) as raised:
+        call(client)
+    assert isinstance(raised.value, UnprocessableEntityError)
+    assert raised.value.code == code
+
+
 def test_a_report_at_the_cap_of_one_resource_is_still_a_threshold(
     make_client: Callable[..., Any],
 ) -> None:
@@ -402,7 +491,7 @@ def test_a_version_with_cells_to_decide_is_not_published(make_client: Callable[.
 @pytest.mark.parametrize(
     ("status", "code", "error"),
     [
-        (422, "DeleteEntitlementResource.NotPerResource", UnprocessableEntityError),
+        (422, "ReportEntitlementUsageMetric.AiIdempotencyKeyUnsupported", UnprocessableEntityError),
         (409, "Something.EntitlementIsCombined", ConflictError),
         (409, "PublishLicense.NotADraft", ConflictError),
     ],

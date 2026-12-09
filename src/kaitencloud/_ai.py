@@ -23,6 +23,7 @@ from typing import Any, Final, Literal, get_args
 
 import httpx
 
+from ._utils import KEY_PATTERN
 from .types import AiRequestStatus, AiRequestType, AiUsageParam
 
 __all__ = [
@@ -106,8 +107,6 @@ The response is ``None`` for a stream. The SDK knows no price: this is the calle
 table, or a cost the provider's response reports. ``None`` commits without a vendor cost.
 """
 
-_TRANSACTION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
-
 _USAGE_KEYS: Final = {
     "input_tokens": "inputTokens",
     "cache_read_input_tokens": "cacheReadInputTokens",
@@ -128,7 +127,7 @@ def new_transaction_id() -> str:
 
 def check_transaction_id(value: str) -> str:
     """``value``, when the API accepts it as a transaction id; ``ValueError`` otherwise."""
-    if not isinstance(value, str) or not _TRANSACTION_ID.fullmatch(value):
+    if not isinstance(value, str) or not KEY_PATTERN.fullmatch(value):
         raise ValueError(
             "a transaction id is 1 to 128 characters among letters, digits and . _ : -, "
             f"got {value!r}"

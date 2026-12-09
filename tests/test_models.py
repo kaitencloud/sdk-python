@@ -188,3 +188,36 @@ def test_nullable_rule_request_type_reuses_the_generated_enum() -> None:
         )
         == "AiRequestType | str | None"
     )
+
+
+def test_two_schemas_generated_under_one_name_stop_the_generator() -> None:
+    from generate_models import ModelModule
+
+    schemas = {
+        "EntitlementSource": {
+            "type": "object",
+            "properties": {"entitlementSlug": {"type": "string"}},
+        },
+        "CombinedSource": {"type": "object", "properties": {"weight": {"type": "string"}}},
+    }
+    module = ModelModule(
+        source="synthetic",
+        schemas=schemas,
+        names={"EntitlementSource": "CombinedSource", "CombinedSource": "CombinedSource"},
+    )
+    module.add_schema("EntitlementSource")
+    with pytest.raises(SystemExit, match="both be generated as CombinedSource"):
+        module.add_schema("CombinedSource")
+
+
+def test_one_union_name_for_two_member_sets_stops_the_generator() -> None:
+    from generate_models import ModelModule
+
+    names = {"A": "A", "B": "B", "C": "C"}
+    schemas = {name: {"type": "object", "properties": {}} for name in names}
+    module = ModelModule(source="synthetic", schemas=schemas, names=names)
+    ref = "#/components/schemas/"
+    module.union({"oneOf": [{"$ref": ref + "A"}, {"$ref": ref + "B"}]}, owner="X", name="AOrB")
+    module.union({"oneOf": [{"$ref": ref + "A"}, {"$ref": ref + "B"}]}, owner="Y", name="AOrB")
+    with pytest.raises(SystemExit, match="the union AOrB"):
+        module.union({"oneOf": [{"$ref": ref + "A"}, {"$ref": ref + "C"}]}, owner="Z", name="AOrB")
