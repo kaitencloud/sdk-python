@@ -7,6 +7,14 @@ public API, a minor version adds to it, and a patch version fixes it.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-09
+
+Generated and tested against the contract of Kaiten
+[`kaitencloud/kaiten@773e04b7`](https://github.com/kaitencloud/kaiten/commit/773e04b7e72ff49c16df90d2c0777da5e2c75073),
+which is 26.12.0. The methods and arguments this release adds need Kaiten 26.12.0 or later.
+Nothing 1.3.0 published was removed or renamed; one field of an answer became optional,
+`PublicMeter.entitlement_slug`.
+
 ### Fixed
 
 - A metered price whose entitlement is not user facing no longer fails to parse. Kaiten 26.12.0
@@ -280,7 +288,8 @@ The first release of the Kaiten Python SDK, generated and tested against the con
 - Flag evaluation. Kaiten implements OFREP, so flags are evaluated with an OpenFeature SDK and
   its generic OFREP provider (`openfeature-provider-ofrep`); the README shows how.
 
-[Unreleased]: https://github.com/kaitencloud/sdk-python/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/kaitencloud/sdk-python/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.3.0
 [1.2.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.2.0
 [1.1.0]: https://github.com/kaitencloud/sdk-python/releases/tag/v1.1.0
