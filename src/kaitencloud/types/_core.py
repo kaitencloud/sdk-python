@@ -79,6 +79,8 @@ __all__ = [
     "ClosePeriodsReport",
     "ClosedInvoice",
     "CollectionMethod",
+    "CombinedSource",
+    "CombinedSourceUsage",
     "CompatibleLicenseFamilies",
     "CompletedPaymentMethodSession",
     "Component",
@@ -160,6 +162,7 @@ __all__ = [
     "EntitlementGroupDelivered",
     "EntitlementGroupSummary",
     "EntitlementGroupUsage",
+    "EntitlementResource",
     "EntitlementSource",
     "EntitlementType",
     "EntitlementUsage",
@@ -198,6 +201,7 @@ __all__ = [
     "InstanceBilling",
     "InstanceDelivered",
     "InstanceEntitlementCapExceeded",
+    "InstanceEntitlementResourceDeletedDelivered",
     "InstanceEntitlementUsagePeriodRolledOver",
     "InstanceEntitlementUsageReportAccepted",
     "InstanceEntitlementUsageWarningThresholdReached",
@@ -239,6 +243,7 @@ __all__ = [
     "LicenseTerm",
     "LicenseTermStatus",
     "LicenseType",
+    "LimitScope",
     "LineDifference",
     "LineReportPage",
     "ManifestEnvelope",
@@ -393,6 +398,8 @@ __all__ = [
     "UsageReport",
     "UsageReportPage",
     "UsageReportStatus",
+    "UsageResources",
+    "UsageSource",
     "User",
     "Validity",
     "Variant",
@@ -568,6 +575,11 @@ LicenseTermStatus = Literal["ACTIVE", "NOT_STARTED", "EXPIRED"]
 LicenseType = Literal["DEVELOPMENT", "TRIAL", "PAID", "COMMUNITY"]
 """The kind of a license."""
 
+LimitScope = Literal["INSTANCE", "RESOURCE"]
+"""What a NUMBER entitlement's limit applies to: one counter per ``INSTANCE``, or one counter
+per ``RESOURCE`` of the instance, each measured against the same limit.
+"""
+
 MetadataResourceType = Literal["DEPLOYMENT_ZONE", "INSTANCE"]
 """The resource a metadata field applies to."""
 
@@ -703,6 +715,11 @@ UsageBehavior = Literal["append", "set"]
 
 UsageReportStatus = Literal["ACCEPTED", "REJECTED"]
 """Whether a usage report was persisted."""
+
+UsageSource = Literal["CALCULATED_USAGE", "COMBINED_USAGE"]
+"""Where a NUMBER entitlement's usage comes from: ``CALCULATED_USAGE``, reported by your code,
+or ``COMBINED_USAGE``, the weighted sum of other entitlements' usage.
+"""
 
 VoucherDuration = Literal["ONE_TIME", "REPEATING", "FOREVER"]
 """How long a price voucher's discount lasts."""
@@ -1386,6 +1403,12 @@ class CheckoutSession(KaitenModel):
 
     payment: CheckoutPayment | None
 
+    payment_method_saved: bool | None = Field(default=None, alias="paymentMethodSaved")
+    """True once the buyer's payment method is saved with the provider. A session that is OPEN
+    with this true is being completed by Kaiten and must not be replaced by another
+    checkout.
+    """
+
     price_id: str = Field(alias="priceId")
 
     requires_payment_method: bool = Field(alias="requiresPaymentMethod")
@@ -1515,6 +1538,40 @@ class ClosedInvoice(KaitenModel):
     kind: InvoiceKind | str
 
     status: InvoiceStatus | str
+
+
+class CombinedSource(KaitenModel):
+    """One source of a combined entitlement: an entitlement it sums, and the weight one unit of
+    it is worth.
+    """
+
+    entitlement_slug: str = Field(alias="entitlementSlug")
+    """Slug of the source entitlement"""
+
+    weight: str | None = None
+    """Conversion rate: one unit of the source is worth this many units of the combined
+    entitlement. An exact decimal string, strictly positive, up to 8 integer digits and 10
+    decimals; 1 when omitted from a request, always present in a response. Weights do not
+    have to add up to 1.
+    """
+
+
+class CombinedSourceUsage(KaitenModel):
+    """One source of a combined entitlement as an instance uses it: its own usage and limit,
+    before its weight.
+    """
+
+    entitlement_slug: str = Field(alias="entitlementSlug")
+    """Slug of the source entitlement"""
+
+    limit: float
+    """The source's own effective limit, before its weight; -1 means unlimited"""
+
+    usage: float
+    """The source's own usage in the current window, before its weight"""
+
+    weight: str
+    """The rate one unit of the source is worth in the combined entitlement"""
 
 
 class CompatibleLicenseFamilies(KaitenModel):
@@ -2579,7 +2636,7 @@ class Entitlement(KaitenModel):
         default=None, alias="aggregationMethod"
     )
     """Method used to fold each reported usage value into the stored total (NUMBER only).
-    Defaults to SUM.
+    Defaults to SUM; a COMBINED_USAGE entitlement is always SUM.
     """
 
     created_at: datetime = Field(alias="createdAt")
@@ -2607,6 +2664,19 @@ class Entitlement(KaitenModel):
     id: str
     """Unique identifier for the entitlement"""
 
+    limit_scope: LimitScope | str | None = Field(default=None, alias="limitScope")
+    """What the limit applies to (NUMBER only; absent for BOOLEAN and CONFIG). INSTANCE (the
+    default): one counter per instance, measured against the limit. RESOURCE: one counter
+    per resource of the instance, each measured against the same limit -- usage is then
+    reported, read and deleted per resource under
+    /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources, and the
+    entitlement's own usage reads as its highest counter. A NUMBER_AI_CREDIT pool and a
+    COMBINED_USAGE entitlement are always INSTANCE, a RESOURCE entitlement cannot be a
+    source of a combined one, and a metered or overage price cannot meter a RESOURCE
+    entitlement. Immutable once created -- a full-replace PUT may omit it or echo back the
+    stored value.
+    """
+
     name: str
     """Name of the entitlement"""
 
@@ -2615,13 +2685,15 @@ class Entitlement(KaitenModel):
     (phased off the instance's license start date) or BILLING_PERIOD (phased off the
     instance's live subscription's billing anchor, LICENSE_START without one; with
     resetPeriod MONTH or YEAR only). Required exactly when resetPeriod is set; defaults to
-    CALENDAR when omitted. Immutable once set.
+    CALENDAR when omitted. Immutable once set. A COMBINED_USAGE entitlement takes it from
+    its sources instead: see sources.
     """
 
     reset_period: ResetPeriod | str | None = Field(default=None, alias="resetPeriod")
     """Cadence at which usage automatically resets for this NUMBER entitlement. NULL means a
     lifetime counter (default). Immutable once set -- a full-replace PUT must echo back the
-    stored value.
+    stored value. A COMBINED_USAGE entitlement takes it from its sources instead: see
+    sources.
     """
 
     sale_unit_factor: float | None = Field(default=None, alias="saleUnitFactor")
@@ -2639,6 +2711,19 @@ class Entitlement(KaitenModel):
     slug: str | None = None
     """Optional URL-friendly identifier, unique per organization. Auto-generated if not provided."""
 
+    sources: list[CombinedSource] | None = None
+    """The entitlements a COMBINED_USAGE entitlement sums, each with its weight: at least two,
+    each named once; refused on a CALCULATED_USAGE entitlement. A source is a NUMBER or
+    NUMBER_AI_CREDIT entitlement of the organization that is not itself combined and does
+    not count per resource (limitScope INSTANCE: a combined entitlement sums counters that
+    apply to the whole instance), aggregated by SUM or COUNT, on the same resetPeriod and
+    resetAnchor as the other sources, lifetime included; the combined entitlement takes that
+    window, so leave out its resetPeriod and resetAnchor, or send the window the sources
+    share: any other value is refused with a 422, the stored window included when the
+    sources move to another. A PUT replaces the sources as a whole. Changing the sources or
+    a weight re-values the present for every instance, the current window included.
+    """
+
     type: EntitlementType | str | None = None
     """Type of the entitlement"""
 
@@ -2655,9 +2740,19 @@ class Entitlement(KaitenModel):
     updated_at: datetime = Field(alias="updatedAt")
     """Timestamp when this entitlement was last updated"""
 
+    usage_source: UsageSource | str | None = Field(default=None, alias="usageSource")
+    """Where the usage of a NUMBER or NUMBER_AI_CREDIT entitlement comes from; absent for
+    BOOLEAN and CONFIG. CALCULATED_USAGE (the default): your code reports it, and Kaiten
+    folds each report with aggregationMethod. COMBINED_USAGE (NUMBER only): the weighted sum
+    of the usage of other entitlements, its sources, computed when it is read, for display
+    only: a usage report on it is refused and nothing is enforced on the sum. Immutable once
+    created.
+    """
+
     user_facing: bool | None = Field(default=None, alias="userFacing")
-    """Whether this entitlement is displayed in customer-facing components (e.g. plan and
-    pricing pages). Defaults to false.
+    """Whether this entitlement is displayed in customer-facing components: the public
+    catalogue (plan and pricing pages) and the customer portal, which lists only the user-
+    facing entitlements of an instance. Defaults to false.
     """
 
     warning_threshold_percent: int | None = Field(default=None, alias="warningThresholdPercent")
@@ -2754,9 +2849,43 @@ class EntitlementGroupUsage(KaitenModel):
     value.
     """
 
+    resources: UsageResources | None = None
+    """Only on a RESOURCE entitlement: usageValue is its highest counter and licenseValue the
+    limit of each resource; this says how many resources hold a counter and how many have
+    reached the limit, as the entitlement's own usage does. As in the entitlement's own
+    usage, the row carries the counter of its highest resource, its event count included.
+    The detail per resource is listEntitlementResources.
+    """
+
     usage_value: EntitlementValue | None = Field(default=None, alias="usageValue")
     """Current usage value, discriminated by the 'type' field. Null when nothing has been
     reported yet.
+    """
+
+
+class EntitlementResource(KaitenModel):
+    """One resource of a per-resource entitlement on an instance, with its counter in its
+    current usage window.
+    """
+
+    current_period_end: datetime | None = Field(default=None, alias="currentPeriodEnd")
+    """End of the current usage window (exclusive). Absent for a lifetime entitlement (no
+    configured reset period).
+    """
+
+    current_period_start: datetime | None = Field(default=None, alias="currentPeriodStart")
+    """Start of the current usage window (inclusive). Absent for a lifetime entitlement (no
+    configured reset period).
+    """
+
+    resource_key: str = Field(alias="resourceKey")
+    """The vendor's own identifier for the object: 1 to 128 characters of [A-Za-z0-9._:-],
+    matched exactly and case-sensitively.
+    """
+
+    value: NumberEntitlementValue
+    """The resource's counter in the current usage window: zero when its last report was in a
+    window that has since closed.
     """
 
 
@@ -2808,9 +2937,29 @@ class EntitlementUsage(KaitenModel):
     reserved: str | None = None
     """Open, unexpired reserved credits; present only on AI credit pools"""
 
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource this usage counts: set on a resource's own usage and on the events of its
+    reports, absent on the usage of an entitlement.
+    """
+
+    resources: UsageResources | None = None
+    """Only on a RESOURCE entitlement: value is its highest counter and limit the limit of each
+    resource; this says how many resources hold a counter and how many have reached the
+    limit. The entitlement's own row carries the counter of its highest resource, its event
+    count included: value.event_count is that resource's, not a total over the resources.
+    The detail per resource is listEntitlementResources.
+    """
+
     source: EntitlementSource | str
     """license: the licence grants it (add-ons, boosts and an exception may change it); addon:
     an add-on attached does; exception: only the instance's exception does
+    """
+
+    sources: list[CombinedSourceUsage] | None = None
+    """Present on a COMBINED_USAGE entitlement only: the sources the instance is granted, each
+    with its own usage and limit before its weight. value is the sum of weight × usage over
+    them, limit the sum of weight × limit (-1 as soon as one is unlimited), and event_count
+    the sum of theirs.
     """
 
     value: EntitlementValue
@@ -3336,11 +3485,48 @@ class InstanceEntitlementCapExceeded(KaitenModel):
     overage: float
     """Amount by which usage exceeds the cap"""
 
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource the report was sent for. Absent for an entitlement that counts per instance."""
+
     threshold: float
     """The entitlement cap"""
 
     value: float
     """Current usage value, including overage"""
+
+    via: EventVia | str | None = None
+    """customer_session: written through a kst_ customer session, under the vendor principal
+    that minted it. checkout_session: written by an anonymous checkout, under system:kaiten.
+    Absent otherwise
+    """
+
+
+class InstanceEntitlementResourceDeletedDelivered(KaitenModel):
+    checkout_session_id: str | None = Field(default=None, alias="checkoutSessionId")
+    """With via checkout_session: the session"""
+
+    customer_session_id: str | None = Field(default=None, alias="customerSessionId")
+    """With via customer_session: the session"""
+
+    entitlement_id: str
+    """Unique identifier for the entitlement"""
+
+    entitlement_slug: str
+    """URL-friendly identifier of the entitlement"""
+
+    event_count: int
+    """Number of reports folded into that counter"""
+
+    instance_id: str
+    """Unique identifier for the instance the resource was counted on"""
+
+    resource_key: str = Field(alias="resourceKey")
+    """The resource whose counter was forgotten"""
+
+    value: float
+    """The counter as it was stored when the resource was deleted: for a periodic entitlement,
+    the value of the usage window the resource last reported in
+    """
 
     via: EventVia | str | None = None
     """customer_session: written through a kst_ customer session, under the vendor principal
@@ -3376,6 +3562,11 @@ class InstanceEntitlementUsagePeriodRolledOver(KaitenModel):
 
     reason: PeriodRolloverReason | str
 
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource whose usage window this closed. Absent for an entitlement that counts per
+    instance.
+    """
+
     value: float
 
     via: EventVia | str | None = None
@@ -3402,6 +3593,9 @@ class InstanceEntitlementUsageReportAccepted(KaitenModel):
 
     event_count: int
     """Number of reports folded into the current usage window, including this one"""
+
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource the report was sent for. Absent for an entitlement that counts per instance."""
 
     status: UsageReportStatus | str
     """Whether the report was persisted"""
@@ -3430,6 +3624,9 @@ class InstanceEntitlementUsageWarningThresholdReached(KaitenModel):
 
     entitlement_slug: str
     """URL-friendly identifier of the entitlement"""
+
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource the report was sent for. Absent for an entitlement that counts per instance."""
 
     threshold: float
     """The entitlement cap"""
@@ -3467,6 +3664,9 @@ class InstanceEntitlementValueGet(KaitenModel):
 
     organization_id: str
     """Unique identifier for the owning organization"""
+
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource whose usage was read. Absent when the entitlement's own usage was read."""
 
     timestamp: datetime
     """When the value was read"""
@@ -4801,6 +5001,12 @@ class PortalEntitlement(KaitenModel):
     provenance: Provenance | None
     """What the licence, the add-ons and the boosts each contribute"""
 
+    resources: UsageResources | None = None
+    """Only on an entitlement that counts per resource: currentValue is its highest counter,
+    and this says how many resources hold a counter and how many have reached the limit.
+    Null for every other entitlement.
+    """
+
     slug: str
 
     source: EntitlementSource | str
@@ -5297,7 +5503,10 @@ class PublicCatalogCapabilities(KaitenModel):
 
 
 class PublicMeter(KaitenModel):
-    entitlement_slug: str = Field(alias="entitlementSlug")
+    entitlement_slug: str | None = Field(default=None, alias="entitlementSlug")
+    """The metered entitlement. Absent when it is not user facing: the sale unit and the
+    price's label still say what is sold
+    """
 
     sale_unit_factor: str = Field(alias="saleUnitFactor")
     """Measured units in one sale unit"""
@@ -5819,10 +6028,30 @@ class ReportedEntitlementUsage(KaitenModel):
     reserved: str | None = None
     """Open, unexpired reserved credits; present only on AI credit pools"""
 
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource this usage counts: set on a resource's own usage and on the events of its
+    reports, absent on the usage of an entitlement.
+    """
+
+    resources: UsageResources | None = None
+    """Only on a RESOURCE entitlement: value is its highest counter and limit the limit of each
+    resource; this says how many resources hold a counter and how many have reached the
+    limit. The entitlement's own row carries the counter of its highest resource, its event
+    count included: value.event_count is that resource's, not a total over the resources.
+    The detail per resource is listEntitlementResources.
+    """
+
     source: EntitlementSource | str | None
     """license: the licence grants it (add-ons, boosts and an exception may change it); addon:
     an add-on attached does; exception: only the instance's exception does. Null on numeric
     journal replay; AI phase replay preserves its original snapshot.
+    """
+
+    sources: list[CombinedSourceUsage] | None = None
+    """Present on a COMBINED_USAGE entitlement only: the sources the instance is granted, each
+    with its own usage and limit before its weight. value is the sum of weight × usage over
+    them, limit the sum of weight × limit (-1 as soon as one is unlimited), and event_count
+    the sum of theirs.
     """
 
     transaction_id: str | None = Field(alias="transactionId")
@@ -6118,8 +6347,9 @@ class SessionPortal(KaitenModel):
     customer: PortalCustomer
 
     entitlements: list[PortalEntitlement]
-    """The instance's effective entitlements: its licence's, raised or added by add-ons and
-    boosts
+    """The instance's effective entitlements that are user-facing: its licence's, raised or
+    added by add-ons and boosts, and the combined ones its sources make up as a total,
+    without the sources. An entitlement that is not user-facing is not listed.
     """
 
     instance: PortalInstance | None
@@ -6662,6 +6892,12 @@ class UsageReport(KaitenModel):
     reported_value: str = Field(alias="reportedValue")
     """The value as sent: a delta for append, an absolute value for set"""
 
+    resource_key: str | None = Field(default=None, alias="resourceKey")
+    """The resource the report counted for, when the entitlement counts per resource
+    (limitScope RESOURCE). Absent otherwise. A resource's reports keep the pair's reportSeq,
+    so the reports of one resource are not contiguous in it.
+    """
+
     transaction_id: str | None = Field(alias="transactionId")
     """The report's idempotency key; null when it was sent without one"""
 
@@ -6688,6 +6924,22 @@ class UsageReportPage(KaitenModel):
 
     next_after_seq: int | None = Field(default=None, alias="nextAfterSeq")
     """Pass as afterSeq to read the next page. Absent on the last page."""
+
+
+class UsageResources(KaitenModel):
+    """How many resources of a per-resource entitlement hold a counter on an instance, and how
+    many of them have reached the limit.
+    """
+
+    at_limit: int = Field(alias="atLimit")
+    """How many of them have reached the limit in their current usage window: a counter at or
+    above the limit. 0 when the limit is unlimited (-1).
+    """
+
+    count: int
+    """How many resources hold a counter for this entitlement on this instance, whatever their
+    usage window. This is what the ceiling of resources (KAITEN_USAGE_MAX_RESOURCES) counts.
+    """
 
 
 class User(KaitenModel):
@@ -7532,6 +7784,8 @@ for _model in (
     CloseBacklog,
     ClosePeriodsReport,
     ClosedInvoice,
+    CombinedSource,
+    CombinedSourceUsage,
     CompatibleLicenseFamilies,
     CompletedPaymentMethodSession,
     Component,
@@ -7602,6 +7856,7 @@ for _model in (
     EntitlementGroup,
     EntitlementGroupSummary,
     EntitlementGroupUsage,
+    EntitlementResource,
     EntitlementUsage,
     ErrorDetail,
     EventHeaders,
@@ -7625,6 +7880,7 @@ for _model in (
     InstanceAddon,
     InstanceBilling,
     InstanceEntitlementCapExceeded,
+    InstanceEntitlementResourceDeletedDelivered,
     InstanceEntitlementUsagePeriodRolledOver,
     InstanceEntitlementUsageReportAccepted,
     InstanceEntitlementUsageWarningThresholdReached,
@@ -7761,6 +8017,7 @@ for _model in (
     UsageLedger,
     UsageReport,
     UsageReportPage,
+    UsageResources,
     User,
     Validity,
     Variant,

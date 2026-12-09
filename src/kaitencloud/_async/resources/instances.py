@@ -38,6 +38,7 @@ from ..._types import EntitlementValueInput
 from ..._utils import (
     api_path,
     check_limit,
+    check_resource_key,
     compact,
     format_datetime,
     integration_body,
@@ -55,6 +56,7 @@ from ...types import (
     AuditTrail,
     Capabilities,
     EntitlementException,
+    EntitlementResource,
     EntitlementUsage,
     ExceptionKind,
     Instance,
@@ -272,10 +274,84 @@ class AsyncInstances(AsyncResource):
         For a periodic entitlement, ``current_period_start`` and ``current_period_end`` bound
         the window the usage belongs to; both are ``None`` for a lifetime counter. Each read is
         recorded as an ``ENTITLEMENT_VALUE_GET`` event.
+
+        A combined entitlement reads as the weighted sum of its sources, which ``sources``
+        details one by one. An entitlement that counts per resource reads as its highest
+        resource counter, and ``resources`` says how many resources hold a counter and how
+        many have reached the limit; :meth:`get_resource_usage` reads one resource.
         """
         return await self._api.get(
             api_path("instances", instance_slug, "entitlements", entitlement_slug, "usage"),
             EntitlementUsage,
+        )
+
+    async def get_resource_usage(
+        self, instance_slug: str, entitlement_slug: str, resource_key: str
+    ) -> EntitlementUsage:
+        """Return one resource's usage of an entitlement that counts per resource.
+
+        ``value`` is the resource's counter in its current usage window, ``limit`` the
+        entitlement's, which every resource is measured against, and ``resource_key`` names
+        the resource. A resource nothing was reported for reads 0, so the check before
+        creating one works. The entitlement must be granted to the instance; one that counts
+        per instance raises ``UnprocessableEntityError`` with the code
+        ``GetEntitlementResourceUsage.NotPerResource``. Needs Kaiten 26.12.0 or later.
+
+        Args:
+            instance_slug: The instance.
+            entitlement_slug: An entitlement whose ``limit_scope`` is ``RESOURCE``.
+            resource_key: The resource: your own identifier for it, 1 to 128 of letters,
+                digits, ``.``, ``_``, ``:`` and ``-``, matched case-sensitively.
+        """
+        return await self._api.get(
+            _resource_path(instance_slug, entitlement_slug, resource_key, "usage"),
+            EntitlementUsage,
+        )
+
+    async def list_entitlement_resources(
+        self, instance_slug: str, entitlement_slug: str, *, limit: int | None = None
+    ) -> builtins.list[EntitlementResource]:
+        """Return the resources that hold a counter for an entitlement, in ``resource_key`` order.
+
+        Each comes with its counter in its current usage window: zero when its last report
+        was in a window that has since closed. The limit they are measured against is the
+        entitlement's, which :meth:`get_usage` reads with how many resources there are. A
+        resource deleted, or never reported for, is not listed. One that counts per instance
+        raises ``UnprocessableEntityError`` with the code
+        ``ListEntitlementResources.NotPerResource``. Needs Kaiten 26.12.0 or later.
+
+        Args:
+            instance_slug: The instance.
+            entitlement_slug: An entitlement whose ``limit_scope`` is ``RESOURCE``. It need not
+                be granted to the instance any more: resources outlive a license change.
+            limit: The most resources to return. Every page is walked when omitted.
+        """
+        return await self._api.list_all(
+            api_path("instances", instance_slug, "entitlements", entitlement_slug, "resources"),
+            EntitlementResource,
+            limit=check_limit(limit),
+        )
+
+    async def delete_entitlement_resource(
+        self, instance_slug: str, entitlement_slug: str, resource_key: str
+    ) -> None:
+        """Forget one resource's counter, once the object it counted for is gone.
+
+        The resource no longer counts toward the ceiling of resources, and the entitlement
+        reads as its highest counter among those left. Its past reports stay in the usage
+        history. Deleting a resource that holds no counter changes nothing, so deleting twice
+        is safe; reporting for it again starts a new counter at zero. Kaiten publishes
+        ``INSTANCE_ENTITLEMENT_RESOURCE_DELETED`` when a counter is deleted. An entitlement
+        that counts per instance raises ``UnprocessableEntityError`` with the code
+        ``DeleteEntitlementResource.NotPerResource``. Needs Kaiten 26.12.0 or later.
+
+        Args:
+            instance_slug: The instance.
+            entitlement_slug: An entitlement whose ``limit_scope`` is ``RESOURCE``.
+            resource_key: The resource to forget.
+        """
+        await self._api.send_empty(
+            "DELETE", _resource_path(instance_slug, entitlement_slug, resource_key)
         )
 
     async def report_usage(
@@ -286,6 +362,7 @@ class AsyncInstances(AsyncResource):
         *,
         behavior: UsageBehavior = "append",
         metadata: Mapping[str, Any] | None = None,
+        resource_key: str | None = None,
     ) -> EntitlementUsage:
         """Report usage of a NUMBER entitlement, and return the usage it results in.
 
@@ -297,10 +374,22 @@ class AsyncInstances(AsyncResource):
                 ``"set"`` it replaces the total -- which is also how to correct it downwards.
             behavior: ``"append"`` (the default) or ``"set"``.
             metadata: Free-form metadata recorded with the report.
+            resource_key: For an entitlement that counts per resource (``limit_scope``
+                ``RESOURCE``), the resource the usage counts for: your own identifier for it,
+                1 to 128 of letters, digits, ``.``, ``_``, ``:`` and ``-``, matched
+                case-sensitively. The report then moves that resource's counter, gated against
+                the entitlement's limit, and the usage returned is the resource's. A resource
+                needs no declaring: its first accepted report creates its counter. Required
+                for such an entitlement (the code ``ReportEntitlementUsageMetric.ResourceKeyRequired``
+                otherwise), refused for any other (``...ResourceKeyNotAllowed``). Needs Kaiten
+                26.12.0 or later.
 
         Raises:
             ThresholdExceededError: The report would take usage past the maximum the license
                 allows -- the granted value plus its overage allowance. Nothing was recorded.
+            ResourceLimitReachedError: The report would open a resource past the ceiling of
+                resources. Nothing was recorded.
+            EntitlementIsCombinedError: The entitlement is combined: report on its sources.
 
         Never retried automatically: a report retried after a lost response would be counted
         twice. :meth:`report_usage_detailed` sends one under an idempotency key, which makes
@@ -308,7 +397,7 @@ class AsyncInstances(AsyncResource):
         """
         return await self._api.send(
             "POST",
-            _usage_path(instance_slug, entitlement_slug),
+            _report_path(instance_slug, entitlement_slug, resource_key),
             EntitlementUsage,
             body=_usage_report(value, behavior, metadata),
             errors={409: ThresholdExceededError},
@@ -323,6 +412,7 @@ class AsyncInstances(AsyncResource):
         behavior: UsageBehavior = "append",
         metadata: Mapping[str, Any] | None = None,
         transaction_id: str | None = None,
+        resource_key: str | None = None,
     ) -> UsageReportResult:
         """Report usage, under an idempotency key, and return what the API said about it.
 
@@ -342,12 +432,18 @@ class AsyncInstances(AsyncResource):
             transaction_id: The id of the business event the report counts -- 1 to 128 of
                 letters, digits, ``.``, ``_``, ``:`` and ``-``, e.g. ``"llm-call-9f2c:tokens"``.
                 Sent as the ``Idempotency-Key`` header.
+            resource_key: The resource the usage counts for, on an entitlement that counts
+                per resource, as :meth:`report_usage` takes it. ``usage.resource_key`` names it
+                in the answer.
 
         Raises:
             ThresholdExceededError: The report would take usage past the maximum the license
                 allows. Nothing was recorded.
             TransactionIdReusedError: The key was spent on a report with another behavior or
                 value. Nothing was recorded.
+            ResourceLimitReachedError: The report would open a resource past the ceiling of
+                resources. Nothing was recorded.
+            EntitlementIsCombinedError: The entitlement is combined: report on its sources.
 
         Never retried automatically, key or not: a Kaiten older than keys ignores the header and
         would count a resent report twice. Resend it yourself, under the same key.
@@ -355,7 +451,7 @@ class AsyncInstances(AsyncResource):
         try:
             response = await self._api.request(
                 "POST",
-                _usage_path(instance_slug, entitlement_slug),
+                _report_path(instance_slug, entitlement_slug, resource_key),
                 body=_usage_report(value, behavior, metadata),
                 headers=compact({"Idempotency-Key": transaction_id}),
                 errors={409: ThresholdExceededError},
@@ -943,6 +1039,7 @@ class AsyncInstances(AsyncResource):
         from_: datetime | str | None = None,
         to: datetime | str | None = None,
         format: Literal["csv", "json"] = "csv",
+        resource_key: str | None = None,
     ) -> bytes:
         """Return the usage history of one entitlement for an instance, exported.
 
@@ -955,6 +1052,8 @@ class AsyncInstances(AsyncResource):
             to: End of the range, exclusive. Defaults to now.
             format: ``"csv"`` (the default), RFC 4180 with a header row, or ``"json"`` for
                 NDJSON, one report per line in the shape :meth:`list_usage_reports` returns.
+            resource_key: Only the reports of this resource, on an entitlement that counts per
+                resource (see :meth:`list_usage_reports`).
         """
         response = await self._api.request(
             "GET",
@@ -971,6 +1070,7 @@ class AsyncInstances(AsyncResource):
                 "from": optional_datetime(from_),
                 "to": optional_datetime(to),
                 "format": format,
+                "resourceKey": resource_key,
             },
             headers={"Accept": EXPORT_MEDIA_TYPES[format]},
         )
@@ -1001,6 +1101,7 @@ class AsyncInstances(AsyncResource):
         to: datetime | str | None = None,
         transaction_id: str | None = None,
         limit: int | None = None,
+        resource_key: str | None = None,
     ) -> builtins.list[UsageReport]:
         """Return the usage history of one entitlement for an instance, oldest report first.
 
@@ -1016,6 +1117,12 @@ class AsyncInstances(AsyncResource):
             to: End of the range, exclusive. Defaults to now.
             transaction_id: Only the report sent with this key.
             limit: The most reports to return. Every page is walked when omitted.
+            resource_key: Only the reports of this resource, on an entitlement that counts per
+                resource. Without it, such an entitlement's history holds every resource's
+                reports, each naming its ``resource_key``. Needs Kaiten 26.12.0 or later.
+
+        A combined entitlement has no history of its own: it raises
+        ``EntitlementIsCombinedError``. Read its sources' histories instead.
         """
         return await self._api.list_reports(
             api_path(
@@ -1026,6 +1133,7 @@ class AsyncInstances(AsyncResource):
                 "from": optional_datetime(from_),
                 "to": optional_datetime(to),
                 "transactionId": transaction_id,
+                "resourceKey": resource_key,
             },
             limit=check_limit(limit),
         )
@@ -1069,6 +1177,25 @@ def _instance(
 
 def _usage_path(instance_slug: str, entitlement_slug: str) -> str:
     return api_path("instances", instance_slug, "entitlements", entitlement_slug, "usage")
+
+
+def _resource_path(instance_slug: str, entitlement_slug: str, resource_key: str, *rest: str) -> str:
+    return api_path(
+        "instances",
+        instance_slug,
+        "entitlements",
+        entitlement_slug,
+        "resources",
+        check_resource_key(resource_key),
+        *rest,
+    )
+
+
+def _report_path(instance_slug: str, entitlement_slug: str, resource_key: str | None) -> str:
+    """Where a usage report goes: the entitlement's own counter, or one resource's."""
+    if resource_key is None:
+        return _usage_path(instance_slug, entitlement_slug)
+    return _resource_path(instance_slug, entitlement_slug, resource_key, "usage")
 
 
 def _usage_report(

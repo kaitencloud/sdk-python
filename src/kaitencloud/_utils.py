@@ -10,6 +10,7 @@ import email.utils
 import inspect
 import platform
 import random
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Mapping
@@ -190,6 +191,24 @@ def check_limit(limit: int | None) -> int | None:
     if limit is not None and limit < 1:
         raise ValueError(f"limit must be at least 1, got {limit}")
     return limit
+
+
+_RESOURCE_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def check_resource_key(value: str) -> str:
+    """``value``, when the API accepts it as a resource key; ``ValueError`` otherwise.
+
+    Checked before anything is sent, because the key is a path segment: ``.`` and ``..``
+    would be resolved away on the way out, and address the entitlement instead of one of its
+    resources.
+    """
+    if not isinstance(value, str) or not _RESOURCE_KEY.fullmatch(value) or value in {".", ".."}:
+        raise ValueError(
+            "a resource key is 1 to 128 characters among letters, digits and . _ : -, and "
+            f"neither . nor .., got {value!r}"
+        )
+    return value
 
 
 def validate_uuid(value: str, name: str) -> str:

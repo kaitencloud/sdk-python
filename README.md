@@ -229,7 +229,9 @@ published version — so store the family slug, which survives renames and new v
 than a version's. `license_families.get("growth", version=1)` pins a version whatever its state,
 and `include_versions=True` adds the whole history. `licenses.archive()` withdraws a version
 from sale: the instances already on it keep it, and no new one can take it until
-`licenses.unarchive()`.
+`licenses.unarchive()`. A draft with an entitlement still marked to decide in the console's
+License matrix is not published: `licenses.publish()` raises `CellsToDecideError`, whose
+`entitlement_slugs` names them.
 
 ### Customers and instances
 
@@ -319,6 +321,67 @@ usage.maximum_allowed_usage(included, grant.limit_cap_exceeded_overage_percent) 
 usage.remaining(included, used, grant.limit_cap_exceeded_overage_percent)  # left before refusal
 usage.percentage_used(included, used)  # passes 100 once the allowance is in use
 ```
+
+#### Usage per resource
+
+An entitlement created with `limit_scope="RESOURCE"` keeps one counter per resource of an
+instance — a workspace, a project, a repository — each measured against the same limit. Name
+the resource with `resource_key`, your own identifier for it: 1 to 128 of letters, digits, `.`,
+`_`, `:` and `-`, matched case-sensitively, and holding no personal data. A resource needs no
+declaring: its first accepted report creates its counter.
+
+```python
+client.entitlements.create(
+    name="Sources per workspace", slug="sources", type="NUMBER", limit_scope="RESOURCE"
+)
+client.licenses.associate_entitlement("growth", "sources", 20)
+
+client.instances.report_usage("acme-production", "sources", 1, resource_key="workspace:42")
+client.instances.get_resource_usage("acme-production", "sources", "workspace:42")  # one counter
+
+meter = client.instances.get_usage("acme-production", "sources")  # the highest counter
+print(meter.resources.count, meter.resources.at_limit)  # how many, and how many are full
+for resource in client.instances.list_entitlement_resources("acme-production", "sources"):
+    print(resource.resource_key, resource.value.value)
+
+# The workspace is gone: its counter no longer counts. Deleting twice is safe.
+client.instances.delete_entitlement_resource("acme-production", "sources", "workspace:42")
+```
+
+`report_usage_detailed()`, `list_usage_reports()` and `export_usage_reports()` take a
+`resource_key` too. A malformed key, `.` and `..` included, is refused with a `ValueError` before
+anything is sent. An instance holds at most 10,000 resources per entitlement unless the
+deployment sets another ceiling; past it, a report raises `ResourceLimitReachedError`. These
+need Kaiten 26.12.0 or later.
+
+#### Combined entitlements
+
+A combined entitlement shows, for display, the weighted sum of the usage of other entitlements,
+its sources: one "research credits" meter over several providers' own credits, for example. Each
+source keeps its own limit and its own reports; nothing is enforced on the sum.
+
+```python
+client.entitlements.create(
+    name="Research credits",
+    slug="research-credits",
+    type="NUMBER",
+    usage_source="COMBINED_USAGE",
+    sources=[
+        {"entitlementSlug": "firecrawl-credits", "weight": "0.4"},
+        {"entitlementSlug": "exa-credits"},  # a weight of 1
+    ],
+)
+
+meter = client.instances.get_usage("acme-production", "research-credits")
+for source in meter.sources:
+    print(source.entitlement_slug, source.weight, source.usage, source.limit)
+```
+
+A weight is an exact decimal, given as a string, an `int` or a `Decimal`, never a `float`. The
+sources share one reset window, which the combined entitlement takes. A combined entitlement
+takes no usage report and has no usage history of its own, and it is never granted, priced,
+boosted or given an exception: each of those raises `EntitlementIsCombinedError`. An update
+replaces its sources as a whole. It needs Kaiten 26.12.0 or later.
 
 ### Billing
 
@@ -608,8 +671,11 @@ KaitenError
 │   ├── NotFoundError                404
 │   ├── ConflictError                409
 │   │   ├── ThresholdExceededError       a usage report refused at the cap
-│   │   └── TransactionIdReusedError     a usage report key spent on another report
+│   │   ├── TransactionIdReusedError     a usage report key spent on another report
+│   │   └── CellsToDecideError           a license version with an entitlement still to decide
 │   ├── UnprocessableEntityError     422
+│   │   ├── EntitlementIsCombinedError   an operation a combined entitlement does not take
+│   │   └── ResourceLimitReachedError    a report past the ceiling of resources
 │   ├── RateLimitError               429
 │   └── InternalServerError          5xx
 │       └── ServiceUnavailableError      503
@@ -687,11 +753,11 @@ logging.getLogger("kaitencloud").setLevel(logging.INFO)
 
 ## API reference
 
-The Core API clients cover 210 of its 228 operations. Of the eighteen left out, twelve administer
+The Core API clients cover 231 of its 251 operations. Of the twenty left out, twelve administer
 the people of an organization and their roles, which the console and the operational CLI do; four
 are a signed-in person's own notification feed and preferences — which an API token has no
-equivalent of — and two are the OFREP evaluation endpoints, which an
-[OpenFeature provider](#feature-flags) calls. The Platform API clients cover all 11 of its
+equivalent of; two are the working notes of the console's License matrix; and two are the OFREP
+evaluation endpoints, which an [OpenFeature provider](#feature-flags) calls. The Platform API clients cover all 11 of its
 operations. The async clients have the same methods.
 
 <details>
@@ -932,6 +998,11 @@ session (`kst_...`). Build the client with that token.
 | `client.instances.get_usage()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage` |
 | `client.instances.report_usage()` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage` |
 | `client.instances.report_usage_detailed()` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage` |
+| `client.instances.report_usage(resource_key=...)` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}/usage` |
+| `client.instances.report_usage_detailed(resource_key=...)` | `POST /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}/usage` |
+| `client.instances.get_resource_usage()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}/usage` |
+| `client.instances.list_entitlement_resources()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources` |
+| `client.instances.delete_entitlement_resource()` | `DELETE /instances/{instanceSlug}/entitlements/{entitlementSlug}/resources/{resourceKey}` |
 | `client.instances.list_usage_reports()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage/reports` |
 | `client.instances.export_usage_reports()` | `GET /instances/{instanceSlug}/entitlements/{entitlementSlug}/usage/reports/export` |
 | `client.instances.export_organization_usage_reports()` | `GET /usage/reports/export` |

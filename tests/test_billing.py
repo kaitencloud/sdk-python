@@ -17,6 +17,7 @@ import httpx
 import pytest
 from contract import sample
 from helpers import body, respond
+from pydantic import BaseModel
 
 from kaitencloud import (
     CredentialError,
@@ -25,6 +26,7 @@ from kaitencloud import (
     ThresholdExceededError,
     TransactionIdReusedError,
 )
+from kaitencloud.types import PortalEntitlement, PublicMeter
 
 REPORTED = sample({"$ref": "#/components/schemas/ReportedEntitlementUsage"}, "core")
 CATALOG = sample({"$ref": "#/components/schemas/PublicCatalog"}, "core")
@@ -199,3 +201,101 @@ def test_the_async_client_walks_the_history_too(make_async_client: Callable[...,
         return [report.report_seq for report in reports]
 
     assert asyncio.run(scenario()) == list(range(1, 701))
+
+
+def without_metered_slug(node: Any) -> Any:
+    """``node`` with every metered price's ``entitlementSlug`` left out, as Kaiten 26.12.0
+    answers for a price metering an entitlement that is not user facing."""
+    if isinstance(node, list):
+        return [without_metered_slug(item) for item in node]
+    if isinstance(node, dict):
+        keep = {key: without_metered_slug(value) for key, value in node.items()}
+        if "saleUnitFactor" in keep and "entitlementSlug" in keep:
+            del keep["entitlementSlug"]
+        return keep
+    return node
+
+
+def metered_slugs(node: Any) -> list[Any]:
+    """Every ``entitlement_slug`` of a ``PublicMeter`` reached from ``node``."""
+    if isinstance(node, PublicMeter):
+        return [node.entitlement_slug]
+    if isinstance(node, list):
+        return [slug for item in node for slug in metered_slugs(item)]
+    if isinstance(node, BaseModel):
+        return [
+            slug for name in type(node).model_fields for slug in metered_slugs(getattr(node, name))
+        ]
+    return []
+
+
+@pytest.mark.parametrize(
+    ("schema", "token", "call"),
+    [
+        ("PublicCatalog", "pk_live", lambda c: c.billing.public.get_catalog()),
+        ("SessionPortal", "kst_session", lambda c: c.billing.session.get_portal()),
+        (
+            "SessionCheckout",
+            "kst_session",
+            lambda c: c.billing.session.checkout(license_price_id="p1"),
+        ),
+        ("SessionSubscription", "kst_session", lambda c: c.billing.session.cancel()),
+        ("SessionSubscription", "kst_session", lambda c: c.billing.session.reactivate()),
+        ("SessionAddon", "kst_session", lambda c: c.billing.session.set_addon_quantity("a", 2)),
+    ],
+    ids=["catalog", "portal", "checkout", "cancel", "reactivate", "addon"],
+)
+def test_a_metered_price_on_an_entitlement_that_is_not_user_facing_parses(
+    make_client: Callable[..., Any], schema: str, token: str, call: Callable[[Any], Any]
+) -> None:
+    # 1.3.0 required PublicMeter.entitlementSlug, so these calls raised as soon as one metered
+    # price sat on an entitlement that is not user facing, which Kaiten 26.12.0 no longer names.
+    payload = without_metered_slug(sample({"$ref": f"#/components/schemas/{schema}"}, "core"))
+    client, _ = make_client(respond(200, payload), token=token)
+
+    result = call(client)
+
+    slugs = metered_slugs(result)
+    assert slugs
+    assert set(slugs) == {None}
+
+
+def test_a_metered_price_still_names_a_user_facing_entitlement() -> None:
+    meter = PublicMeter.model_validate(
+        {
+            "entitlementSlug": "api-calls",
+            "saleUnitFactor": "1000",
+            "saleUnitPlural": None,
+            "saleUnitSingular": None,
+        }
+    )
+    assert meter.entitlement_slug == "api-calls"
+    assert (
+        "entitlementSlug"
+        not in PublicMeter.model_validate(
+            {"saleUnitFactor": "1000", "saleUnitPlural": None, "saleUnitSingular": None}
+        ).to_dict()
+    )
+
+
+def test_a_checkout_session_from_a_kaiten_older_than_26_12_parses(
+    make_client: Callable[..., Any],
+) -> None:
+    session = sample({"$ref": "#/components/schemas/CheckoutSession"}, "core")
+    older = {key: value for key, value in session.items() if key != "paymentMethodSaved"}
+    client, _ = make_client(respond(200, older), token="ksc_checkout")
+
+    assert client.billing.public.get_checkout_session("cs_1").payment_method_saved is None
+
+    client, _ = make_client(respond(200, {**session, "paymentMethodSaved": True}), token="ksc_x")
+    assert client.billing.public.get_checkout_session("cs_1").payment_method_saved is True
+
+
+def test_a_portal_entitlement_from_a_kaiten_older_than_26_12_parses() -> None:
+    quota = sample({"$ref": "#/components/schemas/PortalEntitlement"}, "core")
+    older = {key: value for key, value in quota.items() if key != "resources"}
+
+    assert PortalEntitlement.model_validate(older).resources is None
+    counted = PortalEntitlement.model_validate({**quota, "resources": {"count": 6, "atLimit": 2}})
+    assert counted.resources is not None
+    assert (counted.resources.count, counted.resources.at_limit) == (6, 2)

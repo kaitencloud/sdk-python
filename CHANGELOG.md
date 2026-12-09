@@ -7,6 +7,56 @@ public API, a minor version adds to it, and a patch version fixes it.
 
 ## [Unreleased]
 
+### Fixed
+
+- A metered price whose entitlement is not user facing no longer fails to parse. Kaiten 26.12.0
+  leaves `entitlementSlug` out of such a price's `metered` block, which 1.3.0 required, so
+  `billing.public.get_catalog()` and the customer session's `get_portal()`, `checkout()`,
+  `cancel()`, `reactivate()` and `set_addon_quantity()` raised `APIResponseValidationError` as
+  soon as one such price was in the answer. `PublicMeter.entitlement_slug` is now `str | None`:
+  the sale unit and the price's label still say what is sold. No other field of the contract
+  became optional or nullable in 26.12.0.
+
+### Added
+
+- Entitlements that count per resource. `entitlements.create(limit_scope="RESOURCE")` keeps one
+  counter per resource of an instance -- a workspace, a project -- each measured against the same
+  limit. `instances.report_usage()` and `instances.report_usage_detailed()` take a
+  `resource_key` and report on that resource's counter; `instances.get_resource_usage()` reads
+  one resource, `instances.list_entitlement_resources()` walks the resources that hold a counter,
+  and `instances.delete_entitlement_resource()` forgets one. `list_usage_reports()` and
+  `export_usage_reports()` take a `resource_key` filter. A malformed key, `.` and `..` included,
+  is refused with a `ValueError` before anything is sent.
+- Combined entitlements. `entitlements.create()` and `update()` take `usage_source` and
+  `sources`, a list of `CombinedSourceParam` whose weights are sent as exact decimal strings; a
+  `float` weight is refused. The usage of a combined entitlement details each source in
+  `EntitlementUsage.sources`.
+- `EntitlementIsCombinedError`, raised by any operation that refuses a combined entitlement
+  (`<Operation>.EntitlementIsCombined`); `ResourceLimitReachedError`, for a report past the
+  ceiling of resources; and `CellsToDecideError`, raised by `licenses.publish()` while an
+  entitlement of the draft is still to decide, with the `entitlement_slugs` it names.
+- Models and fields: `Entitlement.limit_scope`, `usage_source` and `sources` (`LimitScope`,
+  `UsageSource`, `CombinedSource`); `resource_key`, `resources` and `sources` on
+  `EntitlementUsage` and `ReportedEntitlementUsage` (`UsageResources`, `CombinedSourceUsage`);
+  `EntitlementResource`; `UsageReport.resource_key`; `resources` on `EntitlementGroupUsage` and
+  `PortalEntitlement`; `CheckoutSession.payment_method_saved`, true once the buyer's
+  payment method is saved, while an open session is being completed.
+- The `INSTANCE_ENTITLEMENT_RESOURCE_DELETED` webhook event,
+  `InstanceEntitlementResourceDeletedEvent`, and `resource_key` on the usage events: 126 events
+  in all.
+
+### Changed
+
+- Contract synced from Kaiten 26.12.0. The new methods and arguments need Kaiten 26.12.0 or
+  later; everything else still works with an older one. `CheckoutSession.payment_method_saved`
+  and `PortalEntitlement.resources`, which 26.12.0 always sends, default to `None` when an older
+  Kaiten leaves them out.
+- The contract's schema for a combined entitlement's source is named `EntitlementSource`, a
+  name this package already exports for where an instance's entitlement comes from. It is
+  published as `CombinedSource`, and `EntitlementSource` keeps its meaning.
+- The two operations on a license version's entitlement notes are left out, as console
+  authoring: the Core clients cover 231 of the contract's 251 operations.
+
 ## [1.3.0] - 2026-12-01
 
 Generated and tested against the contract of Kaiten

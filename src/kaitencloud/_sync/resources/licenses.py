@@ -183,6 +183,9 @@ class Licenses(Resource):
         Raises:
             ConflictError: The version is not a draft (``PublishLicense.NotADraft``). An
                 archived version goes back on sale with :meth:`unarchive`.
+            CellsToDecideError: An entitlement of the draft is still marked to decide in the
+                console's License matrix (``PublishLicense.CellsToDecide``);
+                ``entitlement_slugs`` names them. Kaiten 26.12.0 and later.
         """
         return self._api.send("POST", api_path("licenses", license_slug, "publish"), License)
 

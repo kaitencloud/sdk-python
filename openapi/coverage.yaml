@@ -241,6 +241,14 @@ core:
       - instances.report_usage_detailed
       - instances.reserve_ai_usage
       - instances.commit_ai_usage
+    # An entitlement that counts per resource (limitScope RESOURCE): the same two report
+    # methods, given a resource_key, report on that resource's counter.
+    reportEntitlementResourceUsageMetric:
+      - instances.report_usage
+      - instances.report_usage_detailed
+    getEntitlementResourceUsageMetrics: instances.get_resource_usage
+    listEntitlementResources: instances.list_entitlement_resources
+    deleteEntitlementResource: instances.delete_entitlement_resource
     listUsageReports: instances.list_usage_reports
     exportUsageReports: instances.export_usage_reports
     exportOrganizationUsageReports: instances.export_organization_usage_reports
@@ -344,6 +352,15 @@ core:
     CreateRole: Scope-group authoring by a human administrator.
     UpdateRole: Scope-group authoring by a human administrator.
     DeleteRole: Scope-group lifecycle, administered by a human.
+
+    get-license-entitlement-notes: >-
+      The working notes of the console's License matrix: a text and a "to decide" mark per
+      cell of a license version, which grant nothing and which no instance reads. They are
+      console authoring, and kaiten's own operation-coverage test declares this operation and
+      the one below console-only for that reason.
+    update-license-entitlement-notes: >-
+      The console's edit of the License matrix's working notes. A version with a cell still to
+      decide cannot be published, which licenses.publish() raises as CellsToDecideError.
 
 platform:
   operations:
